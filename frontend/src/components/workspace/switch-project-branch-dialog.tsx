@@ -27,6 +27,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 interface SwitchProjectBranchDialogProps {
   project: Project | null;
   open: boolean;
+  scopeName?: string;
+  scopeKind?: "project" | "folder";
   onClose: () => void;
   onChanged: () => void | Promise<void>;
   getProjectDisplayName: (project: Project) => string;
@@ -51,6 +53,8 @@ function summarizeRepository(project: Project | null): string {
 export function SwitchProjectBranchDialog({
   project,
   open,
+  scopeName,
+  scopeKind = "project",
   onClose,
   onChanged,
   getProjectDisplayName,
@@ -131,6 +135,8 @@ export function SwitchProjectBranchDialog({
 
   const selectedDiscoveryCount = selectedDiscoveryPaths.size;
   const repositoryName = useMemo(() => summarizeRepository(project), [project]);
+  const subjectName = scopeName || (project ? getProjectDisplayName(project) : "This project");
+  const subjectLabel = scopeKind === "folder" ? `Folder ${subjectName}` : subjectName;
 
   const toggleDiscoveredProject = (relativePath: string) => {
     setSelectedDiscoveryPaths((previous) => {
@@ -238,10 +244,10 @@ export function SwitchProjectBranchDialog({
     <Dialog open={open && !!project} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DialogContent className="max-w-xl" onKeyDown={handleDialogKeyDown}>
         <DialogHeader>
-          <DialogTitle>Switch Repository Branch</DialogTitle>
+          <DialogTitle>{scopeKind === "folder" ? "Switch Folder Branch" : "Switch Repository Branch"}</DialogTitle>
           <DialogDescription>
-            {project ? getProjectDisplayName(project) : "This project"} uses {repositoryName}. Switching branches updates
-            every project imported from this repository.
+            {subjectLabel} is linked to {repositoryName}. Switching branches updates every project imported from this
+            repository.
           </DialogDescription>
         </DialogHeader>
 

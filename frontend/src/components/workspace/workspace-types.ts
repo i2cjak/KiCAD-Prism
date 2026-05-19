@@ -1,4 +1,16 @@
+import type { FolderTreeItem, Project } from "@/types/project";
+
 export type WorkspaceSection = "projects" | "apps";
 export type ViewMode = "gallery" | "list";
 
 export const PROJECT_GRID_CLASS = "grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5";
+
+export interface FolderRepositoryBranchTarget {
+  folder: FolderTreeItem;
+  project: Project;
+  repoName: string;
+  projectCount: number;
+  branchLabel: string | null;
+  branchCount: number;
+  isDirty: boolean;
+}

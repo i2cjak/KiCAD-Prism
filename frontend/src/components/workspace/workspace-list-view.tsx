@@ -5,6 +5,7 @@ import { FolderTreeItem, Project } from "@/types/project";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { FolderActionMenu, ProjectActionMenu } from "./workspace-action-menus";
+import type { FolderRepositoryBranchTarget } from "./workspace-types";
 
 interface WorkspaceListViewProps {
   isSearching: boolean;
@@ -16,6 +17,7 @@ interface WorkspaceListViewProps {
   breadcrumbs: FolderTreeItem[];
   listFolders: FolderTreeItem[];
   listProjects: Project[];
+  folderBranchTargets: Map<string, FolderRepositoryBranchTarget>;
   getProjectDisplayName: (project: Project) => string;
   onSelectProject: (project: Project) => void;
   onOpenProject: (project: Project) => void;
@@ -24,7 +26,7 @@ interface WorkspaceListViewProps {
   onDeleteFolder: (folder: FolderTreeItem) => void;
   onToggleProjectSelection: (projectId: string, selected: boolean) => void;
   onSetVisibleProjectSelection: (selected: boolean) => void;
-  onSwitchProjectBranch: (project: Project) => void;
+  onSwitchFolderBranch: (target: FolderRepositoryBranchTarget) => void;
   onMoveProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
   canManageProjects: boolean;
@@ -69,6 +71,7 @@ export function WorkspaceListView({
   breadcrumbs,
   listFolders,
   listProjects,
+  folderBranchTargets,
   getProjectDisplayName,
   onSelectProject,
   onOpenProject,
@@ -77,7 +80,7 @@ export function WorkspaceListView({
   onDeleteFolder,
   onToggleProjectSelection,
   onSetVisibleProjectSelection,
-  onSwitchProjectBranch,
+  onSwitchFolderBranch,
   onMoveProject,
   onDeleteProject,
   canManageProjects,
@@ -111,34 +114,49 @@ export function WorkspaceListView({
         <div className="p-10 text-center text-sm text-muted-foreground">No items to display.</div>
       ) : (
         <div>
-          {listFolders.map((folder) => (
-            <div
-              key={folder.id}
-              className={`grid ${gridColumns} items-center border-b px-4 py-2`}
-            >
-              {canManageProjects && <div />}
-              <button
-                type="button"
-                className="flex min-w-0 items-center gap-2 text-left text-sm font-medium hover:text-primary"
-                onClick={() => onOpenFolder(folder.id)}
+          {listFolders.map((folder) => {
+            const branchTarget = folderBranchTargets.get(folder.id) ?? null;
+
+            return (
+              <div
+                key={folder.id}
+                className={`grid ${gridColumns} items-center border-b px-4 py-2`}
               >
-                <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{folder.name}</span>
-              </button>
-              <p className="truncate text-sm text-muted-foreground">Folder</p>
-              <p className="truncate text-sm text-muted-foreground">Current Level</p>
-              <p className="truncate text-sm text-muted-foreground">-</p>
-              <p className="truncate text-sm text-muted-foreground">-</p>
-              <div className="flex justify-end">
-                <FolderActionMenu
-                  folder={folder}
-                  onRename={onRenameFolder}
-                  onDelete={onDeleteFolder}
-                  canManage={canManageProjects}
-                />
+                {canManageProjects && <div />}
+                <button
+                  type="button"
+                  className="flex min-w-0 items-center gap-2 text-left text-sm font-medium hover:text-primary"
+                  onClick={() => onOpenFolder(folder.id)}
+                >
+                  <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{folder.name}</span>
+                </button>
+                <p className="truncate text-sm text-muted-foreground">Folder</p>
+                <p className="truncate text-sm text-muted-foreground">Current Level</p>
+                <p className="flex min-w-0 items-center gap-1.5 truncate text-sm text-muted-foreground">
+                  {branchTarget?.branchLabel ? (
+                    <>
+                      <GitBranch className="h-3.5 w-3.5 flex-shrink-0" />
+                      <span className="truncate">{branchTarget.branchLabel}</span>
+                    </>
+                  ) : (
+                    "-"
+                  )}
+                </p>
+                <p className="truncate text-sm text-muted-foreground">-</p>
+                <div className="flex justify-end">
+                  <FolderActionMenu
+                    folder={folder}
+                    branchTarget={branchTarget}
+                    onSwitchBranch={onSwitchFolderBranch}
+                    onRename={onRenameFolder}
+                    onDelete={onDeleteFolder}
+                    canManage={canManageProjects}
+                  />
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           {listProjects.map((project) => (
             <div
@@ -184,7 +202,6 @@ export function WorkspaceListView({
                 <ProjectActionMenu
                   project={project}
                   projectName={getProjectDisplayName(project)}
-                  onSwitchBranch={onSwitchProjectBranch}
                   onMove={onMoveProject}
                   onDelete={onDeleteProject}
                   canManage={canManageProjects}

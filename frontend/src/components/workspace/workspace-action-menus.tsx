@@ -10,9 +10,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import type { FolderRepositoryBranchTarget } from "./workspace-types";
 
 interface FolderActionMenuProps {
   folder: FolderTreeItem;
+  branchTarget?: FolderRepositoryBranchTarget | null;
+  onSwitchBranch?: (target: FolderRepositoryBranchTarget) => void;
   onRename: (folder: FolderTreeItem) => void;
   onDelete: (folder: FolderTreeItem) => void;
   canManage: boolean;
@@ -21,13 +24,19 @@ interface FolderActionMenuProps {
 interface ProjectActionMenuProps {
   project: Project;
   projectName: string;
-  onSwitchBranch: (project: Project) => void;
   onMove: (project: Project) => void;
   onDelete: (project: Project) => void;
   canManage: boolean;
 }
 
-export function FolderActionMenu({ folder, onRename, onDelete, canManage }: FolderActionMenuProps) {
+export function FolderActionMenu({
+  folder,
+  branchTarget,
+  onSwitchBranch,
+  onRename,
+  onDelete,
+  canManage,
+}: FolderActionMenuProps) {
   if (!canManage) {
     return null;
   }
@@ -48,6 +57,18 @@ export function FolderActionMenu({ folder, onRename, onDelete, canManage }: Fold
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44" onClick={(event) => event.stopPropagation()}>
         <DropdownMenuLabel>Folder</DropdownMenuLabel>
+        {branchTarget && onSwitchBranch && (
+          <DropdownMenuItem
+            onClick={(event) => {
+              event.stopPropagation();
+              onSwitchBranch(branchTarget);
+            }}
+            disabled={branchTarget.branchCount === 1}
+          >
+            <GitBranch className="h-4 w-4" />
+            Switch Branch
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onClick={(event) => {
             event.stopPropagation();
@@ -76,7 +97,6 @@ export function FolderActionMenu({ folder, onRename, onDelete, canManage }: Fold
 export function ProjectActionMenu({
   project,
   projectName,
-  onSwitchBranch,
   onMove,
   onDelete,
   canManage,
@@ -101,15 +121,6 @@ export function ProjectActionMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52" onClick={(event) => event.stopPropagation()}>
         <DropdownMenuLabel>Project</DropdownMenuLabel>
-        <DropdownMenuItem
-          onClick={(event) => {
-            event.stopPropagation();
-            onSwitchBranch(project);
-          }}
-        >
-          <GitBranch className="h-4 w-4" />
-          Switch Branch
-        </DropdownMenuItem>
         <DropdownMenuItem
           onClick={(event) => {
             event.stopPropagation();

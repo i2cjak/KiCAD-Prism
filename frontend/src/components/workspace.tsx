@@ -17,8 +17,9 @@ import { WorkspaceLoadingState } from "./workspace/workspace-loading-state";
 import { WorkspaceProjectPropertiesSheet } from "./workspace/workspace-project-properties-sheet";
 import { WorkspaceProjectToolbar } from "./workspace/workspace-project-toolbar";
 import { WorkspaceSidebar } from "./workspace/workspace-sidebar";
-import { WorkspaceSection, ViewMode } from "./workspace/workspace-types";
+import { FolderRepositoryBranchTarget, WorkspaceSection, ViewMode } from "./workspace/workspace-types";
 import { WorkspaceBulkActionBar } from "./workspace/workspace-bulk-action-bar";
+import { WorkspaceFolderBranchControl } from "./workspace/workspace-folder-branch-control";
 
 const WORKSPACE_PAGE_SIZE = 25;
 
@@ -56,6 +57,18 @@ const SwitchProjectBranchDialog = lazy(() =>
 interface WorkspaceProps {
   searchQuery: string;
   user: User | null;
+}
+
+function getProjectRepoKey(project: Project): string | null {
+  return project.repo_url || project.parent_repo || null;
+}
+
+function getProjectRepoName(project: Project, fallbackName: string): string {
+  return project.parent_repo || project.repo_url || fallbackName;
+}
+
+function getProjectBranchLabel(project: Project): string | null {
+  return project.current_branch || (project.current_commit ? `detached ${project.current_commit}` : null);
 }
 
 export function Workspace({ searchQuery, user }: WorkspaceProps) {
@@ -100,7 +113,11 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
   const [projectToMove, setProjectToMove] = useState<Project | null>(null);
   const [isMovingProject, setIsMovingProject] = useState(false);
 
-  const [projectToSwitchBranch, setProjectToSwitchBranch] = useState<Project | null>(null);
+  const [branchSwitchTarget, setBranchSwitchTarget] = useState<{
+    project: Project;
+    scopeName: string;
+    scopeKind: "folder" | "project";
+  } | null>(null);
 
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [isDeletingProject, setIsDeletingProject] = useState(false);
@@ -152,7 +169,106 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
       .sort((a, b) => (a.display_name || a.name).localeCompare(b.display_name || b.name));
   }, [projects, currentFolderId]);
 
+  const folderDescendantIds = useMemo(() => {
+    const childrenByParent = new Map<string | null, string[]>();
+    folders.forEach((folder) => {
+      const parentId = folder.parent_id ?? null;
+      const children = childrenByParent.get(parentId) ?? [];
+      children.push(folder.id);
+      childrenByParent.set(parentId, children);
+    });
+
+    const descendantsByFolder = new Map<string, Set<string>>();
+    const collectDescendants = (folderId: string, visited = new Set<string>()): Set<string> => {
+      const cached = descendantsByFolder.get(folderId);
+      if (cached) {
+        return cached;
+      }
+
+      const descendants = new Set<string>();
+      if (visited.has(folderId)) {
+        descendantsByFolder.set(folderId, descendants);
+        return descendants;
+      }
+
+      const nextVisited = new Set(visited);
+      nextVisited.add(folderId);
+      const children = childrenByParent.get(folderId) ?? [];
+      children.forEach((childId) => {
+        descendants.add(childId);
+        collectDescendants(childId, nextVisited).forEach((descendantId) => descendants.add(descendantId));
+      });
+      descendantsByFolder.set(folderId, descendants);
+      return descendants;
+    };
+
+    folders.forEach((folder) => collectDescendants(folder.id));
+    return descendantsByFolder;
+  }, [folders]);
+
+  const folderBranchTargets = useMemo(() => {
+    const repoProjectsByKey = new Map<string, Project[]>();
+    projects.forEach((project) => {
+      const repoKey = getProjectRepoKey(project);
+      if (!repoKey) {
+        return;
+      }
+
+      const repoProjects = repoProjectsByKey.get(repoKey) ?? [];
+      repoProjects.push(project);
+      repoProjectsByKey.set(repoKey, repoProjects);
+    });
+
+    const projectIsInFolder = (project: Project, folderId: string) => {
+      const projectFolderId = project.folder_id ?? null;
+      return (
+        projectFolderId === folderId ||
+        Boolean(projectFolderId && folderDescendantIds.get(folderId)?.has(projectFolderId))
+      );
+    };
+
+    const targets = new Map<string, FolderRepositoryBranchTarget>();
+    folders.forEach((folder) => {
+      const folderProjects = projects.filter((project) => projectIsInFolder(project, folder.id));
+      const repoProjects = folderProjects.filter((project) => getProjectRepoKey(project));
+      if (repoProjects.length === 0) {
+        return;
+      }
+
+      const repoKeys = new Set(repoProjects.map((project) => getProjectRepoKey(project)));
+      if (repoKeys.size !== 1) {
+        return;
+      }
+
+      const repoKey = Array.from(repoKeys)[0];
+      if (!repoKey) {
+        return;
+      }
+
+      const allRepoProjects = repoProjectsByKey.get(repoKey) ?? [];
+      if (!allRepoProjects.every((project) => projectIsInFolder(project, folder.id))) {
+        return;
+      }
+
+      const representativeProject =
+        repoProjects.find((project) => project.current_branch || project.current_commit) ?? repoProjects[0];
+      targets.set(folder.id, {
+        folder,
+        project: representativeProject,
+        repoName: getProjectRepoName(representativeProject, folder.name),
+        projectCount: repoProjects.length,
+        branchLabel: getProjectBranchLabel(representativeProject),
+        branchCount: representativeProject.branch_count ?? 0,
+        isDirty: repoProjects.some((project) => Boolean(project.is_dirty)),
+      });
+    });
+
+    return targets;
+  }, [folders, folderDescendantIds, projects]);
+
   const { isSearching, searchResults } = useWorkspaceSearch(projects, folderById, searchQuery);
+  const currentFolderBranchTarget =
+    !isSearching && currentFolderId ? folderBranchTargets.get(currentFolderId) ?? null : null;
 
   const breadcrumbs = useMemo(() => {
     const trail: FolderTreeItem[] = [];
@@ -241,6 +357,15 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
     },
     [visibleProjectIds]
   );
+
+  const openFolderBranchSwitch = useCallback((target: FolderRepositoryBranchTarget) => {
+    setSelectedProjectId(null);
+    setBranchSwitchTarget({
+      project: target.project,
+      scopeName: target.folder.name,
+      scopeKind: "folder",
+    });
+  }, []);
 
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === selectedProjectId) ?? null,
@@ -515,6 +640,13 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                   onGoRoot={() => setFolderInUrl(null)}
                   onSelectFolder={(folderId) => setFolderInUrl(folderId)}
                 />
+                {currentFolderBranchTarget && (
+                  <WorkspaceFolderBranchControl
+                    target={currentFolderBranchTarget}
+                    canManageProjects={canManageProjects}
+                    onSwitchBranch={openFolderBranchSwitch}
+                  />
+                )}
 
                 <div className="relative mt-6 min-h-0 flex-1 overflow-hidden">
                   <div className="h-full overflow-y-auto pr-1">
@@ -580,6 +712,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                         searchResults={listProjects}
                         selectedProjectId={selectedProjectId}
                         selectedProjectIds={selectedProjectIds}
+                        folderBranchTargets={folderBranchTargets}
                         currentFolderId={currentFolderId}
                         visibleFolders={visibleFolders}
                         visibleProjects={listProjects}
@@ -590,7 +723,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                         onRenameFolder={setFolderToRename}
                         onDeleteFolder={setFolderToDelete}
                         onToggleProjectSelection={toggleProjectSelection}
-                        onSwitchProjectBranch={setProjectToSwitchBranch}
+                        onSwitchFolderBranch={openFolderBranchSwitch}
                         onMoveProject={setProjectToMove}
                         onDeleteProject={setProjectToDelete}
                         canManageProjects={canManageProjects}
@@ -602,6 +735,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                         selectedProjectIds={selectedProjectIds}
                         allVisibleProjectsSelected={allVisibleProjectsSelected}
                         someVisibleProjectsSelected={someVisibleProjectsSelected}
+                        folderBranchTargets={folderBranchTargets}
                         currentFolderId={currentFolderId}
                         breadcrumbs={breadcrumbs}
                         listFolders={listFolders}
@@ -614,7 +748,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                         onDeleteFolder={setFolderToDelete}
                         onToggleProjectSelection={toggleProjectSelection}
                         onSetVisibleProjectSelection={setVisibleProjectSelection}
-                        onSwitchProjectBranch={setProjectToSwitchBranch}
+                        onSwitchFolderBranch={openFolderBranchSwitch}
                         onMoveProject={setProjectToMove}
                         onDeleteProject={setProjectToDelete}
                         canManageProjects={canManageProjects}
@@ -722,12 +856,14 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
           />
         </Suspense>
       )}
-      {projectToSwitchBranch && (
+      {branchSwitchTarget && (
         <Suspense fallback={null}>
           <SwitchProjectBranchDialog
-            project={projectToSwitchBranch}
-            open={!!projectToSwitchBranch}
-            onClose={() => setProjectToSwitchBranch(null)}
+            project={branchSwitchTarget.project}
+            open={!!branchSwitchTarget}
+            scopeName={branchSwitchTarget.scopeName}
+            scopeKind={branchSwitchTarget.scopeKind}
+            onClose={() => setBranchSwitchTarget(null)}
             onChanged={refresh}
             getProjectDisplayName={getProjectDisplayName}
           />
