@@ -11,6 +11,10 @@ export interface Project {
     parent_repo?: string;
     repo_url?: string;
     folder_id?: string | null;
+    current_branch?: string | null;
+    current_commit?: string | null;
+    branch_count?: number;
+    is_dirty?: boolean;
 }
 
 export interface Folder {

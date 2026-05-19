@@ -43,6 +43,10 @@ def _row_to_project(row: dict) -> project_service.Project:
         import_type=row.get("import_type"),
         parent_repo_path=row.get("parent_repo_path"),
         folder_id=row.get("folder_id"),
+        current_branch=row.get("current_branch"),
+        current_commit=row.get("current_commit"),
+        branch_count=row.get("branch_count") or 0,
+        is_dirty=bool(row.get("is_dirty")),
     )
 
 
@@ -63,4 +67,3 @@ def resolve_path_within_root(root: str, relative_path: str, *, invalid_detail: s
         raise HTTPException(status_code=400, detail=invalid_detail) from error
 
     return target_path
-

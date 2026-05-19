@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from git import Repo
+
 from app.core.config import settings
 from app.core.roles import Role
 
@@ -315,6 +317,44 @@ class WorkspaceService:
         d["has_ibom"] = bool(d.get("has_ibom"))
         return d
 
+    def _repository_runtime_metadata(self, repo_path: str) -> Dict[str, Any]:
+        metadata = {
+            "current_branch": None,
+            "current_commit": None,
+            "branch_count": 0,
+            "is_dirty": False,
+        }
+        if not repo_path or not os.path.isdir(repo_path):
+            return metadata
+
+        try:
+            repo = Repo(repo_path)
+            metadata["current_branch"] = None if repo.head.is_detached else repo.active_branch.name
+            metadata["current_commit"] = repo.head.commit.hexsha[:7]
+            branches = {head.name for head in repo.heads}
+            for remote in repo.remotes:
+                for ref in remote.refs:
+                    remote_head = getattr(ref, "remote_head", "")
+                    if remote_head and remote_head != "HEAD":
+                        branches.add(remote_head)
+            metadata["branch_count"] = len(branches)
+            metadata["is_dirty"] = repo.is_dirty(untracked_files=True)
+        except Exception:
+            return metadata
+
+        return metadata
+
+    def _enrich_projects_with_repository_runtime(self, projects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        metadata_by_repo_path: Dict[str, Dict[str, Any]] = {}
+        for project in projects:
+            repo_path = project.get("parent_repo_path") or project.get("path") or ""
+            if repo_path not in metadata_by_repo_path:
+                metadata_by_repo_path[repo_path] = self._repository_runtime_metadata(repo_path)
+
+            project.update(metadata_by_repo_path[repo_path])
+
+        return projects
+
     def get_all_projects(self, user_role: Optional[Role] = None) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -333,7 +373,7 @@ class WorkspaceService:
             if user_role is not None and not self._is_folder_visible(d, user_role):
                 continue
             projects.append(d)
-        return projects
+        return self._enrich_projects_with_repository_runtime(projects)
 
     def get_project_by_id(self, project_id: str) -> Optional[Dict[str, Any]]:
         with self._connect() as conn:
@@ -345,7 +385,10 @@ class WorkspaceService:
                    WHERE p.id=?""",
                 (project_id,),
             ).fetchone()
-        return self._project_row_to_dict(row) if row else None
+        if not row:
+            return None
+        projects = self._enrich_projects_with_repository_runtime([self._project_row_to_dict(row)])
+        return projects[0]
 
     def get_projects_by_repo(self, repo_id: str) -> List[Dict[str, Any]]:
         with self._connect() as conn:
@@ -357,7 +400,7 @@ class WorkspaceService:
                    WHERE p.repo_id=? ORDER BY p.name""",
                 (repo_id,),
             ).fetchall()
-        return [self._project_row_to_dict(r) for r in rows]
+        return self._enrich_projects_with_repository_runtime([self._project_row_to_dict(r) for r in rows])
 
     def update_project(self, project_id: str, **kwargs: Any) -> bool:
         if not kwargs:
@@ -444,7 +487,7 @@ class WorkspaceService:
             if user_role is not None and not self._is_folder_visible(d, user_role):
                 continue
             results.append(d)
-        return results
+        return self._enrich_projects_with_repository_runtime(results)
 
     # ------------------------------------------------------------------
     # Portfolio CRUD
@@ -702,7 +745,7 @@ class WorkspaceService:
             cf_list.append(fd)
         return {
             "folders": cf_list,
-            "projects": [self._project_row_to_dict(p) for p in projects],
+            "projects": self._enrich_projects_with_repository_runtime([self._project_row_to_dict(p) for p in projects]),
         }
 
     def is_folder_visible_to_role(self, folder_id: Optional[str], user_role: Optional[Role]) -> bool:

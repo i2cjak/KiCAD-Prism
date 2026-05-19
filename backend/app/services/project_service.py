@@ -30,6 +30,10 @@ class Project(BaseModel):
     parent_repo_path: Optional[str] = None  # Path to parent repo for Type-2
     folder_id: Optional[str] = None  # Optional folder assignment for workspace organization
     portfolio: Optional[Dict[str, Any]] = None  # Portfolio scene/detail metadata
+    current_branch: Optional[str] = None
+    current_commit: Optional[str] = None
+    branch_count: int = 0
+    is_dirty: bool = False
 
 
 class RegisteredProjectRecord(BaseModel):

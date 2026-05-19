@@ -2,7 +2,7 @@ import { Project } from "@/types/project";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CalendarDays, Box, Trash2 } from "lucide-react";
+import { CalendarDays, Box, GitBranch, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import React from "react";
 
@@ -70,6 +70,11 @@ export function ProjectCard({
     const displayName = getDisplayName(project);
     const description = project.description || "No description available.";
     const parentRepo = project.parent_repo;
+    const branchLabel = project.current_branch || (project.current_commit ? `detached ${project.current_commit}` : null);
+    const branchCount = project.branch_count ?? 0;
+    const branchMeta = branchLabel
+        ? `${branchLabel}${branchCount > 1 ? ` · ${branchCount} branches` : branchCount === 1 ? " · only branch" : ""}${project.is_dirty ? " · dirty" : ""}`
+        : null;
 
     if (compact) {
         return (
@@ -90,7 +95,9 @@ export function ProjectCard({
                         <h3 className="font-medium text-sm truncate">
                             {highlightMatch(displayName, searchQuery)}
                         </h3>
-                        <p className="text-xs text-muted-foreground">{project.last_modified}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                            {branchMeta ? `${branchMeta} · ` : ""}{project.last_modified}
+                        </p>
                     </div>
                 </div>
             </Card>
@@ -157,9 +164,17 @@ export function ProjectCard({
                 </p>
             </CardContent>
 
-            <CardFooter className="p-4 pt-0 border-t-0 text-[11px] text-muted-foreground flex items-center gap-2">
-                <CalendarDays className="h-3.5 w-3.5" />
-                <span>Updated {project.last_modified}</span>
+            <CardFooter className="p-4 pt-0 border-t-0 text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="flex min-w-0 items-center gap-1.5">
+                    <CalendarDays className="h-3.5 w-3.5 flex-shrink-0" />
+                    <span className="truncate">Updated {project.last_modified}</span>
+                </span>
+                {branchMeta && (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                        <GitBranch className="h-3.5 w-3.5 flex-shrink-0" />
+                        <span className="truncate">{branchMeta}</span>
+                    </span>
+                )}
             </CardFooter>
         </Card>
     );
