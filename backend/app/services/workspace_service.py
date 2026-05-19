@@ -251,6 +251,19 @@ class WorkspaceService:
             conn.commit()
         return cur.rowcount > 0
 
+    def delete_empty_repository(self, repo_id: str) -> bool:
+        with self._connect() as conn:
+            remaining = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM ws_projects WHERE repo_id=?",
+                (repo_id,),
+            ).fetchone()
+            if remaining and remaining["cnt"] > 0:
+                return False
+
+            cur = conn.execute("DELETE FROM ws_repositories WHERE id=?", (repo_id,))
+            conn.commit()
+        return cur.rowcount > 0
+
     # ------------------------------------------------------------------
     # Project CRUD
     # ------------------------------------------------------------------
@@ -376,6 +389,40 @@ class WorkspaceService:
             cur = conn.execute("DELETE FROM ws_projects WHERE id=?", (project_id,))
             conn.commit()
         return cur.rowcount > 0
+
+    def delete_project_and_cleanup_repository(self, project_id: str) -> Dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT p.id, p.repo_id, r.name AS repo_name, r.clone_path AS repo_clone_path
+                   FROM ws_projects p
+                   JOIN ws_repositories r ON r.id = p.repo_id
+                   WHERE p.id=?""",
+                (project_id,),
+            ).fetchone()
+            if not row:
+                return {"deleted": False, "repository_deleted": False}
+
+            repo_id = row["repo_id"]
+            repo_name = row["repo_name"]
+            repo_clone_path = row["repo_clone_path"]
+
+            conn.execute("DELETE FROM ws_projects WHERE id=?", (project_id,))
+            remaining = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM ws_projects WHERE repo_id=?",
+                (repo_id,),
+            ).fetchone()
+            repository_deleted = bool(remaining and remaining["cnt"] == 0)
+            if repository_deleted:
+                conn.execute("DELETE FROM ws_repositories WHERE id=?", (repo_id,))
+            conn.commit()
+
+        return {
+            "deleted": True,
+            "repository_deleted": repository_deleted,
+            "repository_id": repo_id,
+            "repository_name": repo_name,
+            "repository_path": self._abs_clone_path(repo_clone_path),
+        }
 
     def search_projects(self, query: str, limit: int = 100, user_role: Optional[Role] = None) -> List[Dict[str, Any]]:
         like = f"%{query}%"

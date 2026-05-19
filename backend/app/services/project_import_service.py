@@ -588,10 +588,15 @@ def _run_import_job(job_id: str, repo_url: str, import_type: str,
         # Check if already exists via workspace DB
         existing_repo = workspace.get_repository_by_url(repo_url)
         if existing_repo:
-            job['status'] = 'failed'
-            job['error'] = f"Repository '{repo_name}' is already imported"
-            job['logs'].append(f"Error: Repository with URL {repo_url} already exists")
-            return
+            existing_projects = workspace.get_projects_by_repo(existing_repo["id"])
+            if existing_projects:
+                job['status'] = 'failed'
+                job['error'] = f"Repository '{repo_name}' is already imported"
+                job['logs'].append(f"Error: Repository with URL {repo_url} already exists")
+                return
+
+            job['logs'].append(f"Removing empty repository registration for {repo_name}")
+            workspace.delete_empty_repository(existing_repo["id"])
 
         if target_path.exists():
             # Stranded directory with no DB entry — remove and re-clone

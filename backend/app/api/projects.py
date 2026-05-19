@@ -700,14 +700,19 @@ async def get_project_comments_source_urls(
 async def delete_project_endpoint(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     """
     Delete a project from the registry.
-    For standalone projects, this also deletes the project files.
-    For monorepo sub-projects, only removes the registry entry.
+    If this was the last registered project for its repository, also remove the
+    empty repository registration so the repo can be imported again.
     """
     _ = get_project_for_role_or_404(project_id, user.role)
-    success = await asyncio.to_thread(workspace.delete_project, project_id)
-    if not success:
+    result = await asyncio.to_thread(workspace.delete_project_and_cleanup_repository, project_id)
+    if not result.get("deleted"):
         raise HTTPException(status_code=404, detail="Project not found")
-    return {"message": "Project deleted successfully"}
+
+    message = "Project deleted successfully"
+    if result.get("repository_deleted"):
+        message = "Project deleted successfully. Empty repository registration was removed."
+
+    return {"message": message, **result}
 
 @router.get("/{project_id}/files", response_model=List[file_service.FileItem])
 async def get_project_files(
