@@ -111,12 +111,12 @@ export function ProjectActionMenu({
         <Button
           variant="ghost"
           size="icon"
-          className="h-6 w-6 bg-background/80 backdrop-blur-sm"
+          className="h-7 w-7 border bg-background/90 backdrop-blur-sm"
           onClick={(event) => event.stopPropagation()}
           onPointerDown={(event) => event.stopPropagation()}
           aria-label={`Open actions for project ${projectName}`}
         >
-          <MoreHorizontal className="h-3.5 w-3.5" />
+          <MoreHorizontal className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52" onClick={(event) => event.stopPropagation()}>

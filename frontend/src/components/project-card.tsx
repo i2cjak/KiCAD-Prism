@@ -84,7 +84,7 @@ export function ProjectCard({
         : null;
     const selectionControl = selectionEnabled && onSelectionChange ? (
         <div
-            className="absolute left-2 top-2 z-10 rounded-md bg-background/90 p-1 shadow-sm backdrop-blur-sm"
+            className="flex h-7 w-7 shrink-0 items-center justify-center border bg-background/90 shadow-sm backdrop-blur-sm"
             onClick={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
         >
@@ -132,7 +132,6 @@ export function ProjectCard({
             onDoubleClick={onDoubleClick}
         >
             <div className="aspect-video w-full overflow-hidden bg-muted relative border-b">
-                {selectionControl}
                 {thumbnailUrl ? (
                     <img
                         src={thumbnailUrl}
@@ -144,36 +143,46 @@ export function ProjectCard({
                         <Box className="h-10 w-10 opacity-20" />
                     </div>
                 )}
-                <div className="absolute top-2 right-2 flex gap-1">
-                    {parentRepo && (
-                        <Badge variant="secondary" className="backdrop-blur-sm bg-background/80 border text-[10px]">
-                            {highlightMatch(parentRepo, searchQuery)}
+                <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
+                    {selectionControl ?? <span className="h-7 w-7 shrink-0" aria-hidden="true" />}
+                    <div className="pointer-events-auto flex min-w-0 max-w-[calc(100%-2.25rem)] items-center justify-end gap-1">
+                        {parentRepo && (
+                            <Badge
+                                variant="secondary"
+                                className="h-7 min-w-0 max-w-[min(15rem,calc(100%-4.75rem))] justify-start border bg-background/90 px-2 text-xs backdrop-blur-sm"
+                            >
+                                <span className="truncate">{highlightMatch(parentRepo, searchQuery)}</span>
+                            </Badge>
+                        )}
+                        <Badge
+                            variant="secondary"
+                            className="h-7 shrink-0 border bg-background/90 px-2 text-xs backdrop-blur-sm"
+                        >
+                            Git
                         </Badge>
-                    )}
-                    <Badge variant="secondary" className="backdrop-blur-sm bg-background/80 border text-[10px]">
-                        Git
-                    </Badge>
-                    {actions ? (
-                        <div
-                            onClick={(event) => event.stopPropagation()}
-                            onPointerDown={(event) => event.stopPropagation()}
-                        >
-                            {actions}
-                        </div>
-                    ) : null}
-                    {showDelete && onDelete && (
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 bg-background/80 backdrop-blur-sm hover:bg-destructive hover:text-destructive-foreground"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onDelete();
-                            }}
-                        >
-                            <Trash2 className="h-3 w-3" />
-                        </Button>
-                    )}
+                        {actions ? (
+                            <div
+                                className="shrink-0"
+                                onClick={(event) => event.stopPropagation()}
+                                onPointerDown={(event) => event.stopPropagation()}
+                            >
+                                {actions}
+                            </div>
+                        ) : null}
+                        {showDelete && onDelete && (
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 shrink-0 border bg-background/90 backdrop-blur-sm hover:bg-destructive hover:text-destructive-foreground"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDelete();
+                                }}
+                            >
+                                <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                        )}
+                    </div>
                 </div>
             </div>
 
