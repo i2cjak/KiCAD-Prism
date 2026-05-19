@@ -9,9 +9,10 @@ import tempfile
 import uuid
 import threading
 from pathlib import Path
-from typing import List, Optional, Dict
+from typing import Any, List, Optional, Dict
 from dataclasses import dataclass
 from git import Repo, RemoteProgress
+from app.services.git_service import get_branch_status
 from app.services import project_service, path_config_service
 from app.services.workspace_service import workspace
 
@@ -329,6 +330,208 @@ def _resolve_cached_paths(project_path: str) -> dict:
         return {}
 
 
+def _empty_cached_paths() -> dict:
+    return {
+        'schematic_rel': None,
+        'pcb_rel': None,
+        'thumbnail_rel': None,
+        'jobset_rel': None,
+        'has_3d_model': False,
+        'has_ibom': False,
+    }
+
+
+def _serialize_discovered_project(
+    project: DiscoveredProject,
+    registered_row: Optional[dict] = None,
+) -> dict:
+    payload = {
+        "name": project.name,
+        "relative_path": project.relative_path,
+        "has_schematic": project.has_schematic,
+        "has_pcb": project.has_pcb,
+        "registered": registered_row is not None,
+        "project_id": registered_row.get("id") if registered_row else None,
+        "display_name": registered_row.get("display_name") if registered_row else None,
+        "description": registered_row.get("description") if registered_row else None,
+    }
+    return payload
+
+
+def _serialize_registered_missing_project(row: dict) -> dict:
+    return {
+        "name": row.get("name", ""),
+        "relative_path": row.get("relative_path") or ".",
+        "has_schematic": bool(row.get("schematic_rel")),
+        "has_pcb": bool(row.get("pcb_rel")),
+        "registered": True,
+        "project_id": row.get("id"),
+        "display_name": row.get("display_name"),
+        "description": row.get("description"),
+    }
+
+
+def discover_repository_project_inventory(project_id: str) -> dict:
+    """
+    Compare projects registered for this repo with KiCad projects present at HEAD.
+
+    This is intentionally computed from the current checkout instead of persisted
+    as workspace state. Branch switches and syncs can then surface new or missing
+    projects without silently changing the registered workspace inventory.
+    """
+    row = workspace.get_project_by_id(project_id)
+    if not row:
+        raise ValueError("Project not found")
+
+    repo_id = row.get("repo_id")
+    repo_path = row.get("parent_repo_path") or row.get("path")
+    if not repo_id or not repo_path or not os.path.isdir(repo_path):
+        raise ValueError("Repository path not found")
+
+    repo = Repo(repo_path)
+    branch_status = get_branch_status(repo_path, fetch_remote=False)
+    discovered_projects = discover_projects_from_repo(repo)
+    registered_rows = workspace.get_projects_by_repo(repo_id)
+    registered_by_path = {
+        (registered.get("relative_path") or "."): registered
+        for registered in registered_rows
+    }
+    discovered_by_path = {
+        discovered.relative_path: discovered
+        for discovered in discovered_projects
+    }
+
+    existing_projects = [
+        _serialize_discovered_project(discovered, registered_by_path[discovered.relative_path])
+        for discovered in discovered_projects
+        if discovered.relative_path in registered_by_path
+    ]
+    new_projects = [
+        _serialize_discovered_project(discovered)
+        for discovered in discovered_projects
+        if discovered.relative_path not in registered_by_path
+    ]
+    missing_projects = [
+        _serialize_registered_missing_project(registered)
+        for relative_path, registered in registered_by_path.items()
+        if relative_path not in discovered_by_path
+    ]
+
+    current_relative_path = row.get("relative_path") or "."
+
+    return {
+        "repo_id": repo_id,
+        "repo_name": row.get("parent_repo") or "",
+        "repo_path": repo_path,
+        "current_branch": branch_status.get("current_branch"),
+        "current_commit": branch_status.get("current_commit", ""),
+        "current_full_commit": branch_status.get("current_full_commit", ""),
+        "current_project_path": current_relative_path,
+        "current_project_available": current_relative_path in discovered_by_path,
+        "existing_projects": existing_projects,
+        "new_projects": new_projects,
+        "missing_projects": missing_projects,
+    }
+
+
+def register_discovered_projects(project_id: str, relative_paths: List[str]) -> dict:
+    """
+    Register selected KiCad projects that exist on the current repository HEAD.
+    """
+    row = workspace.get_project_by_id(project_id)
+    if not row:
+        raise ValueError("Project not found")
+
+    repo_id = row.get("repo_id")
+    repo_path = row.get("parent_repo_path") or row.get("path")
+    repo_name = row.get("parent_repo") or row.get("name") or "Repository"
+    if not repo_id or not repo_path or not os.path.isdir(repo_path):
+        raise ValueError("Repository path not found")
+
+    normalized_paths = []
+    for path in relative_paths:
+        normalized = (path or "").strip() or "."
+        if normalized not in normalized_paths:
+            normalized_paths.append(normalized)
+
+    if not normalized_paths:
+        inventory = discover_repository_project_inventory(project_id)
+        inventory["registered_project_ids"] = []
+        return inventory
+
+    repo = Repo(repo_path)
+    discovered_by_path = {
+        discovered.relative_path: discovered
+        for discovered in discover_projects_from_repo(repo)
+    }
+    registered_by_path = {
+        (registered.get("relative_path") or "."): registered
+        for registered in workspace.get_projects_by_repo(repo_id)
+    }
+
+    registered_project_ids = []
+    should_mark_repo_multi = False
+    for relative_path in normalized_paths:
+        discovered = discovered_by_path.get(relative_path)
+        if not discovered:
+            raise ValueError(f"Project path not found on current branch: {relative_path}")
+
+        existing = registered_by_path.get(relative_path)
+        if existing:
+            registered_project_ids.append(existing["id"])
+            continue
+
+        full_project_path = os.path.join(repo_path, relative_path) if relative_path != "." else repo_path
+        cached = _resolve_cached_paths(full_project_path)
+        project_id_created = workspace.register_project(
+            repo_id=repo_id,
+            name=discovered.name,
+            relative_path=relative_path,
+            description=(
+                f"Project {repo_name}"
+                if relative_path == "."
+                else f"{repo_name} / {discovered.name}"
+            ),
+            **cached,
+        )
+        registered_by_path[relative_path] = {"id": project_id_created}
+        registered_project_ids.append(project_id_created)
+        if relative_path != ".":
+            should_mark_repo_multi = True
+
+    if should_mark_repo_multi:
+        workspace.update_repository_import_type(repo_id, "multi")
+
+    inventory = discover_repository_project_inventory(project_id)
+    inventory["registered_project_ids"] = registered_project_ids
+    return inventory
+
+
+def refresh_cached_paths_for_repository(project_id: str) -> None:
+    """
+    Refresh cached KiCad file paths for every project in the selected project's repo.
+
+    Branch switching changes the checkout for the whole repository, so Type-2
+    subprojects that share a clone need their cached schematic/PCB/output state
+    refreshed together.
+    """
+    row = workspace.get_project_by_id(project_id)
+    if not row:
+        return
+
+    repo_id = row.get("repo_id")
+    project_rows = workspace.get_projects_by_repo(repo_id) if repo_id else [row]
+
+    path_config_service.clear_config_cache()
+    for project_row in project_rows:
+        project_path = project_row.get("path", "")
+        if not project_path or not os.path.isdir(project_path):
+            workspace.update_project(project_row["id"], **_empty_cached_paths())
+            continue
+        cached = _resolve_cached_paths(project_path)
+        workspace.update_project(project_row["id"], **cached)
+
+
 def _run_import_job(job_id: str, repo_url: str, import_type: str, 
                     selected_paths: Optional[List[str]] = None):
     """
@@ -539,7 +742,8 @@ def sync_project(project_id: str) -> dict:
         return {"status": "error", "message": "Project not found"}
 
     import_type = row.get('import_type') or 'single'
-    sync_path = row.get('parent_repo_path') if import_type == 'multi' else row.get('path')
+    relative_path = row.get('relative_path') or "."
+    sync_path = row.get('parent_repo_path') if import_type == 'multi' or relative_path != "." else row.get('path')
 
     if not sync_path or not os.path.exists(sync_path):
         return {"status": "error", "message": f"Project path not found: {sync_path}"}
@@ -555,12 +759,7 @@ def sync_project(project_id: str) -> dict:
         fetch_info = origin.fetch(env=env)
         origin.pull(env=env)
 
-        # Refresh cached paths after sync
-        path_config_service.clear_config_cache()
-        project_path = row.get('path', '')
-        if project_path and os.path.isdir(project_path):
-            cached = _resolve_cached_paths(project_path)
-            workspace.update_project(project_id, **cached)
+        refresh_cached_paths_for_repository(project_id)
 
         # Update repo last_synced_at
         workspace.update_repository_synced(row.get('repo_id', ''))

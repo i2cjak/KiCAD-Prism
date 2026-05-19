@@ -1,12 +1,15 @@
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, FileText, History, Box, FolderOpen, ChevronLeft, ChevronRight, GitBranch, RotateCcw, PlayCircle, RefreshCw, Menu, Settings } from "lucide-react";
+import { ArrowLeft, FileText, History, Box, FolderOpen, ChevronLeft, ChevronRight, GitBranch, RotateCcw, PlayCircle, RefreshCw, Menu, Settings, AlertTriangle } from "lucide-react";
 import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { User } from "@/types/auth";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
 
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const AssetsPortal = lazy(() =>
     import("@/components/assets-portal").then((module) => ({ default: module.AssetsPortal }))
@@ -34,6 +37,9 @@ interface Project {
     description: string;
     path: string;
     folder_id?: string | null;
+    sub_path?: string | null;
+    parent_repo?: string | null;
+    repo_url?: string | null;
     last_modified: string;
 }
 
@@ -53,6 +59,71 @@ interface WorkflowJobResponse {
 interface WorkflowJobStatus {
     status: string;
     logs?: string[];
+}
+
+interface ProjectBranch {
+    name: string;
+    current: boolean;
+    local: boolean;
+    remote: boolean;
+    remote_name?: string | null;
+    tracking?: string | null;
+    commit: string;
+    full_commit: string;
+    remote_commit?: string | null;
+}
+
+interface ProjectBranchesResponse {
+    current_branch?: string | null;
+    current_commit: string;
+    current_full_commit: string;
+    is_detached: boolean;
+    is_dirty: boolean;
+    fetch_error?: string | null;
+    branches: ProjectBranch[];
+}
+
+interface RepositoryDiscoveredProject {
+    name: string;
+    relative_path: string;
+    has_schematic: boolean;
+    has_pcb: boolean;
+    registered: boolean;
+    project_id?: string | null;
+    display_name?: string | null;
+    description?: string | null;
+}
+
+interface RepositoryDiscoveryResponse {
+    repo_id: string;
+    repo_name: string;
+    current_branch?: string | null;
+    current_commit: string;
+    current_full_commit: string;
+    current_project_path: string;
+    current_project_available: boolean;
+    existing_projects: RepositoryDiscoveredProject[];
+    new_projects: RepositoryDiscoveredProject[];
+    missing_projects: RepositoryDiscoveredProject[];
+}
+
+interface CheckoutBranchResponse extends ProjectBranchesResponse {
+    previous_branch?: string | null;
+    switched: boolean;
+    message: string;
+    discovery?: RepositoryDiscoveryResponse | null;
+    discovery_error?: string | null;
+}
+
+interface RegisterDiscoveredProjectsResponse extends RepositoryDiscoveryResponse {
+    registered_project_ids: string[];
+}
+
+interface SyncProjectResponse {
+    status?: string;
+    message?: string;
+    discovery?: RepositoryDiscoveryResponse | null;
+    discovery_error?: string | null;
 }
 
 type Section = "overview" | "history" | "visualizers" | "assets" | "documentation" | "workflows";
@@ -75,6 +146,13 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
     const [visualizerLoaded, setVisualizerLoaded] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
     const [pathConfigOpen, setPathConfigOpen] = useState(false);
+    const [branchInfo, setBranchInfo] = useState<ProjectBranchesResponse | null>(null);
+    const [branchLoading, setBranchLoading] = useState(false);
+    const [switchingBranch, setSwitchingBranch] = useState(false);
+    const [repositoryDiscovery, setRepositoryDiscovery] = useState<RepositoryDiscoveryResponse | null>(null);
+    const [discoveryDialogOpen, setDiscoveryDialogOpen] = useState(false);
+    const [selectedDiscoveryPaths, setSelectedDiscoveryPaths] = useState<Set<string>>(new Set());
+    const [registeringDiscoveredProjects, setRegisteringDiscoveredProjects] = useState(false);
     const canMutateProject = user?.role === "admin" || user?.role === "designer";
 
     // Helper function to get display name
@@ -98,6 +176,15 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
         setSearchParams({});
     };
 
+    const applyRepositoryDiscovery = (discovery?: RepositoryDiscoveryResponse | null) => {
+        if (!discovery) {
+            return;
+        }
+
+        setRepositoryDiscovery(discovery);
+        setSelectedDiscoveryPaths(new Set(discovery.new_projects.map((project) => project.relative_path)));
+    };
+
     const handleSync = async () => {
         if (!projectId || syncing || !canMutateProject) return;
 
@@ -105,12 +192,17 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
         setSyncMessage(null);
 
         try {
-            const data = await fetchJson<{ message?: string }>(
+            const data = await fetchJson<SyncProjectResponse>(
                 `/api/projects/${projectId}/sync`,
                 { method: "POST" },
                 "Sync failed"
             );
-            setSyncMessage(data.message || "Sync completed.");
+            applyRepositoryDiscovery(data.discovery);
+            setSyncMessage(
+                data.discovery_error
+                    ? `${data.message || "Sync completed."} Discovery scan failed: ${data.discovery_error}`
+                    : data.message || "Sync completed."
+            );
             // Refresh project data and readme without full reload
             setRefreshKey((prev) => prev + 1);
         } catch (err) {
@@ -118,6 +210,40 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
             setSyncMessage(`Sync failed: ${message}`);
         } finally {
             setSyncing(false);
+        }
+    };
+
+    const handleBranchChange = async (branchName: string) => {
+        if (!projectId || switchingBranch || !canMutateProject || branchName === branchInfo?.current_branch) {
+            return;
+        }
+
+        setSwitchingBranch(true);
+        setSyncMessage(null);
+
+        try {
+            const data = await fetchJson<CheckoutBranchResponse>(
+                `/api/projects/${projectId}/branches/checkout`,
+                {
+                    method: "POST",
+                    body: JSON.stringify({ branch: branchName }),
+                },
+                "Branch switch failed"
+            );
+            setBranchInfo(data);
+            applyRepositoryDiscovery(data.discovery);
+            setSearchParams({});
+            setSyncMessage(
+                data.discovery_error
+                    ? `${data.message} Discovery scan failed: ${data.discovery_error}`
+                    : data.message
+            );
+            setRefreshKey((prev) => prev + 1);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : "Branch switch failed";
+            setSyncMessage(`Branch switch failed: ${message}`);
+        } finally {
+            setSwitchingBranch(false);
         }
     };
 
@@ -164,6 +290,83 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
         void fetchProjectData();
         return () => controller.abort();
     }, [projectId, currentCommit, refreshKey]);
+
+    useEffect(() => {
+        if (!projectId) {
+            setBranchInfo(null);
+            return;
+        }
+
+        const controller = new AbortController();
+        setBranchLoading(true);
+
+        const fetchBranchInfo = async () => {
+            try {
+                const data = await fetchJson<ProjectBranchesResponse>(
+                    `/api/projects/${projectId}/branches`,
+                    { signal: controller.signal },
+                    "Failed to fetch branches"
+                );
+
+                if (controller.signal.aborted) {
+                    return;
+                }
+
+                setBranchInfo(data);
+                if (data.fetch_error) {
+                    setSyncMessage(`Branch list is showing cached refs; remote fetch failed: ${data.fetch_error}`);
+                }
+            } catch (err) {
+                if (controller.signal.aborted) {
+                    return;
+                }
+                const message = err instanceof Error ? err.message : "Failed to fetch branches";
+                setSyncMessage(`Branch list unavailable: ${message}`);
+                setBranchInfo(null);
+            } finally {
+                if (!controller.signal.aborted) {
+                    setBranchLoading(false);
+                }
+            }
+        };
+
+        void fetchBranchInfo();
+        return () => controller.abort();
+    }, [projectId, refreshKey]);
+
+    useEffect(() => {
+        if (!projectId) {
+            setRepositoryDiscovery(null);
+            return;
+        }
+
+        const controller = new AbortController();
+
+        const fetchRepositoryDiscovery = async () => {
+            try {
+                const data = await fetchJson<RepositoryDiscoveryResponse>(
+                    `/api/projects/${projectId}/repository/discovery`,
+                    { signal: controller.signal },
+                    "Failed to scan repository projects"
+                );
+
+                if (controller.signal.aborted) {
+                    return;
+                }
+
+                applyRepositoryDiscovery(data);
+            } catch (err) {
+                if (controller.signal.aborted) {
+                    return;
+                }
+                console.error("Failed to scan repository projects", err);
+                setRepositoryDiscovery(null);
+            }
+        };
+
+        void fetchRepositoryDiscovery();
+        return () => controller.abort();
+    }, [projectId, refreshKey]);
 
     // Calculate commits behind when viewing specific commit
     useEffect(() => {
@@ -220,6 +423,56 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
         { id: "assets" as Section, label: "Assets Portal", icon: FolderOpen },
         { id: "documentation" as Section, label: "Documentation", icon: FileText },
     ];
+    const statusMessageIsError = Boolean(
+        syncMessage &&
+        (syncMessage.toLowerCase().includes("failed") ||
+            syncMessage.toLowerCase().includes("unavailable") ||
+            syncMessage.toLowerCase().includes("cannot"))
+    );
+    const discoveryHasChanges = Boolean(
+        repositoryDiscovery &&
+        (repositoryDiscovery.new_projects.length > 0 || repositoryDiscovery.missing_projects.length > 0)
+    );
+    const currentProjectMissing = Boolean(repositoryDiscovery && !repositoryDiscovery.current_project_available);
+
+    const toggleDiscoveredProject = (relativePath: string) => {
+        setSelectedDiscoveryPaths((prev) => {
+            const next = new Set(prev);
+            if (next.has(relativePath)) {
+                next.delete(relativePath);
+            } else {
+                next.add(relativePath);
+            }
+            return next;
+        });
+    };
+
+    const registerSelectedDiscoveredProjects = async () => {
+        if (!projectId || selectedDiscoveryPaths.size === 0 || registeringDiscoveredProjects || !canMutateProject) {
+            return;
+        }
+
+        setRegisteringDiscoveredProjects(true);
+        try {
+            const data = await fetchJson<RegisterDiscoveredProjectsResponse>(
+                `/api/projects/${projectId}/repository/projects/register`,
+                {
+                    method: "POST",
+                    body: JSON.stringify({ relative_paths: Array.from(selectedDiscoveryPaths) }),
+                },
+                "Failed to register discovered projects"
+            );
+            applyRepositoryDiscovery(data);
+            setSyncMessage(`Registered ${data.registered_project_ids.length} project(s) from this branch.`);
+            setDiscoveryDialogOpen(data.new_projects.length > 0);
+            setRefreshKey((prev) => prev + 1);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : "Failed to register discovered projects";
+            setSyncMessage(`Project registration failed: ${message}`);
+        } finally {
+            setRegisteringDiscoveredProjects(false);
+        }
+    };
 
     const handleBackNavigation = () => {
         if (project.folder_id) {
@@ -231,7 +484,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
 
     return (
         <div className="h-screen flex flex-col bg-background">
-            <header className="border-b px-4 md:px-6 py-4 flex items-center gap-4">
+            <header className="border-b px-4 md:px-6 py-4 flex flex-wrap items-center gap-3 md:gap-4">
                 {/* Mobile Menu */}
                 <Sheet>
                     <SheetTrigger asChild>
@@ -274,10 +527,59 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                     <ArrowLeft className="h-4 w-4 mr-2" />
                     Back
                 </Button>
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                     <h1 className="text-xl font-bold truncate max-w-[200px] md:max-w-none">{project ? getDisplayName(project) : ''}</h1>
                     <p className="text-sm text-muted-foreground hidden md:block">{project?.description}</p>
                 </div>
+
+                {(branchInfo || branchLoading) && (
+                    <div
+                        className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto"
+                        title={branchInfo?.is_dirty ? "Repository has uncommitted changes; checkout will be blocked." : "Switch repository branch"}
+                    >
+                        <GitBranch className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                        {branchInfo && branchInfo.branches.length > 1 ? (
+                            <Select
+                                value={branchInfo.current_branch ?? undefined}
+                                onValueChange={handleBranchChange}
+                                disabled={branchLoading || switchingBranch || !canMutateProject}
+                            >
+                                <SelectTrigger
+                                    size="sm"
+                                    className="w-full max-w-full sm:w-[190px]"
+                                    aria-label="Repository branch"
+                                >
+                                    <SelectValue placeholder={branchInfo.is_detached ? "Detached HEAD" : "Select branch"} />
+                                </SelectTrigger>
+                                <SelectContent align="end" className="max-w-[min(90vw,320px)]">
+                                    {branchInfo.branches.map((branch) => (
+                                        <SelectItem key={branch.name} value={branch.name}>
+                                            <span className="flex min-w-0 items-center gap-2">
+                                                <span className="truncate">{branch.name}</span>
+                                                {!branch.local && (
+                                                    <span className="text-[10px] uppercase text-muted-foreground">
+                                                        remote
+                                                    </span>
+                                                )}
+                                            </span>
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        ) : branchInfo && branchInfo.branches.length === 1 ? (
+                            <Button variant="outline" size="sm" disabled className="w-full justify-start sm:w-[190px]">
+                                <span className="truncate">
+                                    {branchInfo.current_branch || branchInfo.branches[0].name}
+                                </span>
+                                <span className="ml-2 text-[10px] uppercase text-muted-foreground">only</span>
+                            </Button>
+                        ) : (
+                            <Button variant="outline" size="sm" disabled className="w-full justify-start sm:w-[190px]">
+                                {branchLoading ? "Loading branches..." : "No branches"}
+                            </Button>
+                        )}
+                    </div>
+                )}
 
                 {/* Sync Button */}
                 {canMutateProject && (
@@ -316,11 +618,100 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                 )}
             </header>
 
+            {repositoryDiscovery && (
+                <Dialog open={discoveryDialogOpen} onOpenChange={setDiscoveryDialogOpen}>
+                    <DialogContent className="max-w-2xl">
+                        <DialogHeader>
+                            <DialogTitle>Branch Project Inventory</DialogTitle>
+                            <DialogDescription>
+                                {repositoryDiscovery.current_branch
+                                    ? `Projects visible on ${repositoryDiscovery.current_branch}.`
+                                    : `Projects visible at ${repositoryDiscovery.current_commit}.`}
+                            </DialogDescription>
+                        </DialogHeader>
+
+                        <div className="space-y-5">
+                            {repositoryDiscovery.missing_projects.length > 0 && (
+                                <div className="rounded-none border border-amber-500/30 bg-amber-500/10 p-3">
+                                    <div className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-600">
+                                        <AlertTriangle className="h-4 w-4" />
+                                        Registered projects missing on this branch
+                                    </div>
+                                    <div className="max-h-36 space-y-2 overflow-auto">
+                                        {repositoryDiscovery.missing_projects.map((project) => (
+                                            <div key={project.relative_path} className="text-sm">
+                                                <span className="font-medium">{project.display_name || project.name}</span>
+                                                <span className="ml-2 text-muted-foreground">{project.relative_path}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {repositoryDiscovery.new_projects.length > 0 ? (
+                                <div>
+                                    <div className="mb-2 flex items-center justify-between gap-3">
+                                        <p className="text-sm font-medium">Unregistered KiCad projects</p>
+                                        <p className="text-xs text-muted-foreground">
+                                            {selectedDiscoveryPaths.size} of {repositoryDiscovery.new_projects.length} selected
+                                        </p>
+                                    </div>
+                                    <div className="max-h-72 overflow-auto border">
+                                        {repositoryDiscovery.new_projects.map((project) => (
+                                            <label
+                                                key={project.relative_path}
+                                                className="flex cursor-pointer items-center gap-3 border-b p-3 last:border-b-0 hover:bg-muted/40"
+                                            >
+                                                <Checkbox
+                                                    checked={selectedDiscoveryPaths.has(project.relative_path)}
+                                                    onCheckedChange={() => toggleDiscoveredProject(project.relative_path)}
+                                                    disabled={!canMutateProject}
+                                                />
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="truncate text-sm font-medium">{project.name}</p>
+                                                    <p className="truncate text-xs text-muted-foreground">
+                                                        {project.relative_path === "." ? "Root directory" : project.relative_path}
+                                                    </p>
+                                                </div>
+                                                <div className="flex gap-1 text-[10px] uppercase text-muted-foreground">
+                                                    {project.has_schematic && <span className="border px-1.5 py-0.5">SCH</span>}
+                                                    {project.has_pcb && <span className="border px-1.5 py-0.5">PCB</span>}
+                                                </div>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="text-sm text-muted-foreground">
+                                    No unregistered KiCad projects were found on this branch.
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <Button variant="outline" onClick={() => setDiscoveryDialogOpen(false)}>
+                                Close
+                            </Button>
+                            {repositoryDiscovery.new_projects.length > 0 && (
+                                <Button
+                                    onClick={registerSelectedDiscoveredProjects}
+                                    disabled={!canMutateProject || selectedDiscoveryPaths.size === 0 || registeringDiscoveredProjects}
+                                >
+                                    {registeringDiscoveredProjects
+                                        ? "Registering..."
+                                        : `Register Selected (${selectedDiscoveryPaths.size})`}
+                                </Button>
+                            )}
+                        </div>
+                    </DialogContent>
+                </Dialog>
+            )}
+
             {/* Sync Message Banner */}
             {syncMessage && (
                 <div className={cn(
                     "px-6 py-2 text-sm border-b",
-                    syncMessage.includes('failed')
+                    statusMessageIsError
                         ? "bg-red-500/10 border-red-500/20 text-red-500"
                         : "bg-green-500/10 border-green-500/20 text-green-500"
                 )}>
@@ -357,6 +748,44 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                         <RotateCcw className="h-3 w-3 mr-2" />
                         Return to Latest
                     </Button>
+                </div>
+            )}
+
+            {discoveryHasChanges && repositoryDiscovery && (
+                <div
+                    className={cn(
+                        "border-b px-6 py-3 text-sm",
+                        currentProjectMissing
+                            ? "border-red-500/20 bg-red-500/10 text-red-500"
+                            : "border-amber-500/20 bg-amber-500/10 text-amber-600"
+                    )}
+                >
+                    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                        <div className="flex items-start gap-2">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                            <div>
+                                {currentProjectMissing && (
+                                    <p className="font-medium">
+                                        This registered project is not present on the current branch.
+                                    </p>
+                                )}
+                                <p>
+                                    {repositoryDiscovery.new_projects.length > 0 &&
+                                        `${repositoryDiscovery.new_projects.length} unregistered KiCad project${repositoryDiscovery.new_projects.length === 1 ? "" : "s"} found. `}
+                                    {repositoryDiscovery.missing_projects.length > 0 &&
+                                        `${repositoryDiscovery.missing_projects.length} registered project${repositoryDiscovery.missing_projects.length === 1 ? "" : "s"} missing on this branch.`}
+                                </p>
+                            </div>
+                        </div>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setDiscoveryDialogOpen(true)}
+                            className="self-start bg-background/70 md:self-auto"
+                        >
+                            Review Projects
+                        </Button>
+                    </div>
                 </div>
             )}
 

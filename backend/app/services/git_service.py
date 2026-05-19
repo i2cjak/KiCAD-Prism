@@ -2,7 +2,7 @@ import os
 from fastapi import HTTPException
 from git import Repo
 from git.exc import BadName, GitCommandError
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import datetime
 
 
@@ -16,6 +16,59 @@ def _open_repo(repo_path: str) -> Repo:
         raise HTTPException(status_code=500, detail=f"Git error: {str(error)}") from error
 
 
+def _git_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_SSH_COMMAND"] = "ssh -o StrictHostKeyChecking=accept-new"
+    return env
+
+
+def _current_branch_name(repo: Repo) -> Optional[str]:
+    try:
+        return None if repo.head.is_detached else repo.active_branch.name
+    except TypeError:
+        return None
+
+
+def _remote_branch_name(ref) -> str:
+    remote_head = getattr(ref, "remote_head", "")
+    if remote_head:
+        return remote_head
+
+    parts = ref.name.split("/", 1)
+    return parts[1] if len(parts) == 2 else ref.name
+
+
+def _find_remote_branch_ref(repo: Repo, branch_name: str):
+    preferred = None
+    for remote in repo.remotes:
+        for ref in remote.refs:
+            if _remote_branch_name(ref) == "HEAD":
+                continue
+            if _remote_branch_name(ref) != branch_name:
+                continue
+            if remote.name == "origin":
+                return ref
+            if preferred is None:
+                preferred = ref
+    return preferred
+
+
+def _fetch_remotes(repo: Repo) -> Optional[str]:
+    if not repo.remotes:
+        return None
+
+    errors = []
+    env = _git_env()
+    for remote in repo.remotes:
+        try:
+            remote.fetch(env=env)
+        except Exception as error:
+            errors.append(f"{remote.name}: {error}")
+
+    return "; ".join(errors) if errors else None
+
+
 def _serialize_commit(commit) -> Dict[str, str]:
     return {
         "hash": commit.hexsha[:7],
@@ -25,6 +78,143 @@ def _serialize_commit(commit) -> Dict[str, str]:
         "date": datetime.datetime.fromtimestamp(commit.committed_date).isoformat(),
         "message": commit.message.strip(),
     }
+
+
+def get_branch_status(repo_path: str, fetch_remote: bool = True) -> Dict[str, Any]:
+    """
+    Return local and remote branch state for a repository.
+
+    Remote branch fetch errors are reported in the payload while still returning
+    local branch data, so the UI remains usable when the network is unavailable.
+    """
+    repo = _open_repo(repo_path)
+    fetch_error = None
+    if fetch_remote:
+        fetch_error = _fetch_remotes(repo)
+
+    try:
+        current_commit = repo.head.commit.hexsha
+    except Exception:
+        current_commit = ""
+
+    current_branch = _current_branch_name(repo)
+    branches: Dict[str, Dict[str, Any]] = {}
+
+    for head in repo.heads:
+        tracking_branch = head.tracking_branch()
+        branches[head.name] = {
+            "name": head.name,
+            "current": head.name == current_branch,
+            "local": True,
+            "remote": tracking_branch is not None,
+            "remote_name": tracking_branch.remote_name if tracking_branch else None,
+            "tracking": tracking_branch.name if tracking_branch else None,
+            "commit": head.commit.hexsha[:7],
+            "full_commit": head.commit.hexsha,
+            "remote_commit": None,
+        }
+
+    for remote in repo.remotes:
+        for ref in remote.refs:
+            name = _remote_branch_name(ref)
+            if name == "HEAD":
+                continue
+
+            existing = branches.get(name)
+            if existing:
+                existing["remote"] = True
+                existing["remote_name"] = existing["remote_name"] or remote.name
+                existing["tracking"] = existing["tracking"] or ref.name
+                existing["remote_commit"] = ref.commit.hexsha[:7]
+                continue
+
+            branches[name] = {
+                "name": name,
+                "current": False,
+                "local": False,
+                "remote": True,
+                "remote_name": remote.name,
+                "tracking": ref.name,
+                "commit": ref.commit.hexsha[:7],
+                "full_commit": ref.commit.hexsha,
+                "remote_commit": ref.commit.hexsha[:7],
+            }
+
+    sorted_branches = sorted(
+        branches.values(),
+        key=lambda branch: (
+            not branch["current"],
+            not branch["local"],
+            branch["name"].lower(),
+        ),
+    )
+
+    return {
+        "current_branch": current_branch,
+        "current_commit": current_commit[:7] if current_commit else "",
+        "current_full_commit": current_commit,
+        "is_detached": repo.head.is_detached,
+        "is_dirty": repo.is_dirty(untracked_files=True),
+        "fetch_error": fetch_error,
+        "branches": sorted_branches,
+    }
+
+
+def checkout_branch(repo_path: str, branch_name: str) -> Dict[str, Any]:
+    """
+    Checkout a local or remote branch and return updated branch status.
+
+    The checkout is blocked when the working tree has uncommitted changes because
+    generated KiCad outputs can otherwise be overwritten by a branch switch.
+    """
+    branch_name = branch_name.strip()
+    if not branch_name:
+        raise HTTPException(status_code=400, detail="Branch name is required")
+
+    repo = _open_repo(repo_path)
+    if repo.is_dirty(untracked_files=True):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot switch branches while the repository has uncommitted changes.",
+        )
+
+    previous_branch = _current_branch_name(repo)
+    if previous_branch == branch_name:
+        status = get_branch_status(repo_path, fetch_remote=False)
+        return {
+            **status,
+            "previous_branch": previous_branch,
+            "switched": False,
+            "message": f"Already on branch {branch_name}.",
+        }
+
+    try:
+        fetch_error = _fetch_remotes(repo)
+        local_branch = next((head for head in repo.heads if head.name == branch_name), None)
+
+        if local_branch:
+            repo.git.checkout(branch_name)
+        else:
+            remote_ref = _find_remote_branch_ref(repo, branch_name)
+            if remote_ref is None:
+                raise HTTPException(status_code=404, detail=f"Branch not found: {branch_name}")
+            repo.git.checkout("--track", remote_ref.name)
+
+        status = get_branch_status(repo_path, fetch_remote=False)
+        if fetch_error:
+            status["fetch_error"] = fetch_error
+        return {
+            **status,
+            "previous_branch": previous_branch,
+            "switched": True,
+            "message": f"Switched to branch {branch_name}.",
+        }
+    except HTTPException:
+        raise
+    except GitCommandError as error:
+        raise HTTPException(status_code=400, detail=f"Branch switch failed: {error}") from error
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"Branch switch failed: {error}") from error
 
 
 def _get_commits(repo_path: str, limit: int, relative_path: str = None):

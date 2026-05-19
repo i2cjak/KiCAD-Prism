@@ -236,6 +236,15 @@ class WorkspaceService:
             conn.execute("UPDATE ws_repositories SET last_synced_at=? WHERE id=?", (_utc_now_iso(), repo_id))
             conn.commit()
 
+    def update_repository_import_type(self, repo_id: str, import_type: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE ws_repositories SET import_type=? WHERE id=?",
+                (import_type, repo_id),
+            )
+            conn.commit()
+        return cur.rowcount > 0
+
     def delete_repository(self, repo_id: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM ws_repositories WHERE id=?", (repo_id,))

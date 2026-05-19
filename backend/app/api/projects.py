@@ -20,7 +20,9 @@ from app.services import (
 from app.services.workspace_service import workspace
 from app.services.comments_url_service import build_comments_source_urls, resolve_comments_base_url
 from app.services.git_service import (
+    checkout_branch,
     get_commit_distance,
+    get_branch_status,
     get_commits_list,
     get_commits_list_filtered,
     get_file_from_commit,
@@ -94,9 +96,75 @@ class ProjectPropertiesRepository(BaseModel):
     latest_tag: Optional[ProjectPropertiesTag] = None
 
 
+class ProjectBranch(BaseModel):
+    name: str
+    current: bool
+    local: bool
+    remote: bool
+    remote_name: Optional[str] = None
+    tracking: Optional[str] = None
+    commit: str
+    full_commit: str
+    remote_commit: Optional[str] = None
+
+
+class ProjectBranchesResponse(BaseModel):
+    current_branch: Optional[str] = None
+    current_commit: str
+    current_full_commit: str
+    is_detached: bool
+    is_dirty: bool
+    fetch_error: Optional[str] = None
+    branches: List[ProjectBranch]
+
+
+class CheckoutBranchRequest(BaseModel):
+    branch: str = Field(..., min_length=1, max_length=255)
+
+
 class ProjectPropertiesFiles(BaseModel):
     schematic: Optional[ProjectPropertiesSchematicFile] = None
     pcb: Optional[ProjectPropertiesPcbFile] = None
+
+
+class RepositoryDiscoveredProject(BaseModel):
+    name: str
+    relative_path: str
+    has_schematic: bool
+    has_pcb: bool
+    registered: bool
+    project_id: Optional[str] = None
+    display_name: Optional[str] = None
+    description: Optional[str] = None
+
+
+class RepositoryDiscoveryResponse(BaseModel):
+    repo_id: str
+    repo_name: str
+    current_branch: Optional[str] = None
+    current_commit: str
+    current_full_commit: str
+    current_project_path: str
+    current_project_available: bool
+    existing_projects: List[RepositoryDiscoveredProject]
+    new_projects: List[RepositoryDiscoveredProject]
+    missing_projects: List[RepositoryDiscoveredProject]
+
+
+class CheckoutBranchResponse(ProjectBranchesResponse):
+    previous_branch: Optional[str] = None
+    switched: bool
+    message: str
+    discovery: Optional[RepositoryDiscoveryResponse] = None
+    discovery_error: Optional[str] = None
+
+
+class RegisterDiscoveredProjectsRequest(BaseModel):
+    relative_paths: List[str] = Field(default_factory=list)
+
+
+class RegisterDiscoveredProjectsResponse(RepositoryDiscoveryResponse):
+    registered_project_ids: List[str] = Field(default_factory=list)
 
 
 class ProjectPropertiesResponse(BaseModel):
@@ -388,7 +456,99 @@ async def sync_project_endpoint(project_id: str, user: AuthenticatedUser = Depen
         raise HTTPException(status_code=400, detail=result["message"])
 
     file_service.invalidate_file_listing_cache()
+    try:
+        result["discovery"] = await asyncio.to_thread(
+            project_import_service.discover_repository_project_inventory,
+            project_id,
+        )
+    except Exception as error:
+        result["discovery_error"] = str(error)
     
+    return result
+
+
+@router.get("/{project_id}/branches", response_model=ProjectBranchesResponse)
+async def list_project_branches(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    """List local and remote branches for the repository backing this project."""
+    project = get_project_for_role_or_404(project_id, user.role)
+    repo_path, _ = _repo_context(project)
+    return await asyncio.to_thread(get_branch_status, repo_path)
+
+
+@router.get("/{project_id}/repository/discovery", response_model=RepositoryDiscoveryResponse)
+async def get_project_repository_discovery(
+    project_id: str,
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """
+    Compare registered workspace projects with KiCad projects present on HEAD.
+    """
+    _ = get_project_for_role_or_404(project_id, user.role)
+    try:
+        return await asyncio.to_thread(
+            project_import_service.discover_repository_project_inventory,
+            project_id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post(
+    "/{project_id}/repository/projects/register",
+    response_model=RegisterDiscoveredProjectsResponse,
+    dependencies=[Depends(require_designer)],
+)
+async def register_discovered_repository_projects(
+    project_id: str,
+    request: RegisterDiscoveredProjectsRequest,
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """
+    Register selected KiCad projects discovered on the current branch.
+    """
+    _ = get_project_for_role_or_404(project_id, user.role)
+    try:
+        result = await asyncio.to_thread(
+            project_import_service.register_discovered_projects,
+            project_id,
+            request.relative_paths,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    file_service.invalidate_file_listing_cache()
+    return result
+
+
+@router.post(
+    "/{project_id}/branches/checkout",
+    response_model=CheckoutBranchResponse,
+    dependencies=[Depends(require_designer)],
+)
+async def checkout_project_branch(
+    project_id: str,
+    request: CheckoutBranchRequest,
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """
+    Switch the repository backing this project to another branch.
+
+    For Type-2 projects this switches the shared parent repository checkout.
+    """
+    project = get_project_for_role_or_404(project_id, user.role)
+    repo_path, _ = _repo_context(project)
+
+    result = await asyncio.to_thread(checkout_branch, repo_path, request.branch)
+    await asyncio.to_thread(project_import_service.refresh_cached_paths_for_repository, project_id)
+    file_service.invalidate_file_listing_cache()
+    try:
+        result["discovery"] = await asyncio.to_thread(
+            project_import_service.discover_repository_project_inventory,
+            project_id,
+        )
+    except Exception as error:
+        result["discovery_error"] = str(error)
+
     return result
 
 class WorkflowRequest(BaseModel):
