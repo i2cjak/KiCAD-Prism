@@ -11,6 +11,7 @@ interface WorkspaceGalleryViewProps {
   isSearching: boolean;
   searchResults: Project[];
   selectedProjectId: string | null;
+  selectedProjectIds: Set<string>;
   currentFolderId: string | null;
   visibleFolders: FolderTreeItem[];
   visibleProjects: Project[];
@@ -20,6 +21,8 @@ interface WorkspaceGalleryViewProps {
   onOpenFolder: (folderId: string) => void;
   onRenameFolder: (folder: FolderTreeItem) => void;
   onDeleteFolder: (folder: FolderTreeItem) => void;
+  onToggleProjectSelection: (projectId: string, selected: boolean) => void;
+  onSwitchProjectBranch: (project: Project) => void;
   onMoveProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
   canManageProjects: boolean;
@@ -30,6 +33,7 @@ export function WorkspaceGalleryView({
   isSearching,
   searchResults,
   selectedProjectId,
+  selectedProjectIds,
   currentFolderId,
   visibleFolders,
   visibleProjects,
@@ -39,6 +43,8 @@ export function WorkspaceGalleryView({
   onOpenFolder,
   onRenameFolder,
   onDeleteFolder,
+  onToggleProjectSelection,
+  onSwitchProjectBranch,
   onMoveProject,
   onDeleteProject,
   canManageProjects,
@@ -59,6 +65,9 @@ export function WorkspaceGalleryView({
                   key={project.id}
                   project={project}
                   selected={selectedProjectId === project.id}
+                  selectionEnabled={canManageProjects}
+                  selectionSelected={selectedProjectIds.has(project.id)}
+                  onSelectionChange={(selected) => onToggleProjectSelection(project.id, selected)}
                   searchQuery={searchQuery}
                   onClick={() => onSelectProject(project)}
                   onDoubleClick={() => onOpenProject(project)}
@@ -66,6 +75,7 @@ export function WorkspaceGalleryView({
                     <ProjectActionMenu
                       project={project}
                       projectName={getProjectDisplayName(project)}
+                      onSwitchBranch={onSwitchProjectBranch}
                       onMove={onMoveProject}
                       onDelete={onDeleteProject}
                       canManage={canManageProjects}
@@ -135,12 +145,16 @@ export function WorkspaceGalleryView({
                     key={project.id}
                     project={project}
                     selected={selectedProjectId === project.id}
+                    selectionEnabled={canManageProjects}
+                    selectionSelected={selectedProjectIds.has(project.id)}
+                    onSelectionChange={(selected) => onToggleProjectSelection(project.id, selected)}
                     onClick={() => onSelectProject(project)}
                     onDoubleClick={() => onOpenProject(project)}
                     actions={
                       <ProjectActionMenu
                         project={project}
                         projectName={getProjectDisplayName(project)}
+                        onSwitchBranch={onSwitchProjectBranch}
                         onMove={onMoveProject}
                         onDelete={onDeleteProject}
                         canManage={canManageProjects}

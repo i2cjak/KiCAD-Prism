@@ -18,6 +18,7 @@ import { WorkspaceProjectPropertiesSheet } from "./workspace/workspace-project-p
 import { WorkspaceProjectToolbar } from "./workspace/workspace-project-toolbar";
 import { WorkspaceSidebar } from "./workspace/workspace-sidebar";
 import { WorkspaceSection, ViewMode } from "./workspace/workspace-types";
+import { WorkspaceBulkActionBar } from "./workspace/workspace-bulk-action-bar";
 
 const WORKSPACE_PAGE_SIZE = 25;
 
@@ -29,6 +30,12 @@ const SettingsDialog = lazy(() =>
 );
 const CreateFolderDialog = lazy(() =>
   import("./workspace/create-folder-dialog").then((module) => ({ default: module.CreateFolderDialog }))
+);
+const BulkDeleteProjectsDialog = lazy(() =>
+  import("./workspace/bulk-delete-projects-dialog").then((module) => ({ default: module.BulkDeleteProjectsDialog }))
+);
+const BulkMoveProjectsDialog = lazy(() =>
+  import("./workspace/bulk-move-projects-dialog").then((module) => ({ default: module.BulkMoveProjectsDialog }))
 );
 const DeleteFolderDialog = lazy(() =>
   import("./workspace/delete-folder-dialog").then((module) => ({ default: module.DeleteFolderDialog }))
@@ -42,6 +49,9 @@ const MoveProjectDialog = lazy(() =>
 const RenameFolderDialog = lazy(() =>
   import("./workspace/rename-folder-dialog").then((module) => ({ default: module.RenameFolderDialog }))
 );
+const SwitchProjectBranchDialog = lazy(() =>
+  import("./workspace/switch-project-branch-dialog").then((module) => ({ default: module.SwitchProjectBranchDialog }))
+);
 
 interface WorkspaceProps {
   searchQuery: string;
@@ -52,8 +62,21 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const { projects, folders, loading, error, folderById, refresh, createFolder, renameFolder, deleteFolder, moveProject, deleteProject } =
-    useWorkspaceData();
+  const {
+    projects,
+    folders,
+    loading,
+    error,
+    folderById,
+    refresh,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    moveProject,
+    bulkMoveProjects,
+    deleteProject,
+    bulkDeleteProjects,
+  } = useWorkspaceData();
 
   const [section, setSection] = useState<WorkspaceSection>("projects");
   const [viewMode, setViewMode] = useState<ViewMode>("gallery");
@@ -66,6 +89,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedProjectIds, setSelectedProjectIds] = useState<Set<string>>(new Set());
 
   const [folderToRename, setFolderToRename] = useState<FolderTreeItem | null>(null);
   const [isRenamingFolder, setIsRenamingFolder] = useState(false);
@@ -76,8 +100,14 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
   const [projectToMove, setProjectToMove] = useState<Project | null>(null);
   const [isMovingProject, setIsMovingProject] = useState(false);
 
+  const [projectToSwitchBranch, setProjectToSwitchBranch] = useState<Project | null>(null);
+
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [isDeletingProject, setIsDeletingProject] = useState(false);
+  const [isBulkMoveOpen, setIsBulkMoveOpen] = useState(false);
+  const [isBulkMovingProjects, setIsBulkMovingProjects] = useState(false);
+  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
+  const [isBulkDeletingProjects, setIsBulkDeletingProjects] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const canManageProjects = user?.role === "admin" || user?.role === "designer";
   const canOpenSettings = user?.role === "admin";
@@ -151,6 +181,15 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
     allListProjects.length === 0
       ? "0 projects"
       : `${pageStart + 1}-${Math.min(pageStart + WORKSPACE_PAGE_SIZE, allListProjects.length)} / ${allListProjects.length}`;
+  const visibleProjectIds = useMemo(() => listProjects.map((project) => project.id), [listProjects]);
+  const selectedBulkProjects = useMemo(
+    () => projects.filter((project) => selectedProjectIds.has(project.id)),
+    [projects, selectedProjectIds]
+  );
+  const allVisibleProjectsSelected =
+    visibleProjectIds.length > 0 && visibleProjectIds.every((projectId) => selectedProjectIds.has(projectId));
+  const someVisibleProjectsSelected = visibleProjectIds.some((projectId) => selectedProjectIds.has(projectId));
+  const bulkActionInProgress = isBulkMovingProjects || isBulkDeletingProjects;
 
   useEffect(() => {
     setCurrentPage(1);
@@ -168,6 +207,41 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
     setSelectedProjectId(project.id);
   };
 
+  const toggleProjectSelection = useCallback((projectId: string, selected: boolean) => {
+    setSelectedProjectId(null);
+    setSelectedProjectIds((previous) => {
+      const next = new Set(previous);
+      if (selected) {
+        next.add(projectId);
+      } else {
+        next.delete(projectId);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearProjectSelection = useCallback(() => {
+    setSelectedProjectIds(new Set());
+  }, []);
+
+  const setVisibleProjectSelection = useCallback(
+    (selected: boolean) => {
+      setSelectedProjectId(null);
+      setSelectedProjectIds((previous) => {
+        const next = new Set(previous);
+        visibleProjectIds.forEach((projectId) => {
+          if (selected) {
+            next.add(projectId);
+          } else {
+            next.delete(projectId);
+          }
+        });
+        return next;
+      });
+    },
+    [visibleProjectIds]
+  );
+
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
@@ -178,6 +252,24 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
       setSelectedProjectId(null);
     }
   }, [projects, selectedProjectId]);
+
+  useEffect(() => {
+    setSelectedProjectIds((previous) => {
+      const projectIds = new Set(projects.map((project) => project.id));
+      let changed = false;
+      const next = new Set<string>();
+
+      previous.forEach((projectId) => {
+        if (projectIds.has(projectId)) {
+          next.add(projectId);
+        } else {
+          changed = true;
+        }
+      });
+
+      return changed ? next : previous;
+    });
+  }, [projects]);
 
   useEffect(() => {
     if (section !== "apps") {
@@ -293,6 +385,77 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
     }
   };
 
+  const handleBulkMoveProjects = async (folderId: string | null) => {
+    if (!canManageProjects) {
+      toast.error("You do not have permission to move projects");
+      return;
+    }
+
+    const projectIds = selectedBulkProjects.map((project) => project.id);
+    if (projectIds.length === 0) {
+      setIsBulkMoveOpen(false);
+      return;
+    }
+
+    setIsBulkMovingProjects(true);
+    try {
+      const result = await bulkMoveProjects(projectIds, folderId);
+      const destination = folderId ? folderById.get(folderId)?.name || "folder" : "Workspace Root";
+      if (result.ok) {
+        toast.success(`Moved ${result.succeeded} project${result.succeeded === 1 ? "" : "s"} to ${destination}`);
+        clearProjectSelection();
+        setIsBulkMoveOpen(false);
+        return;
+      }
+
+      if (result.succeeded > 0) {
+        toast.warning(`Moved ${result.succeeded}; ${result.failed} failed. ${result.error || ""}`);
+        clearProjectSelection();
+        setIsBulkMoveOpen(false);
+        return;
+      }
+
+      toast.error(result.error || "Failed to move projects");
+    } finally {
+      setIsBulkMovingProjects(false);
+    }
+  };
+
+  const handleBulkDeleteProjects = async () => {
+    if (!canManageProjects) {
+      toast.error("You do not have permission to delete projects");
+      return;
+    }
+
+    const projectIds = selectedBulkProjects.map((project) => project.id);
+    if (projectIds.length === 0) {
+      setIsBulkDeleteOpen(false);
+      return;
+    }
+
+    setIsBulkDeletingProjects(true);
+    try {
+      const result = await bulkDeleteProjects(projectIds);
+      if (result.ok) {
+        toast.success(`Deleted ${result.succeeded} project${result.succeeded === 1 ? "" : "s"}`);
+        clearProjectSelection();
+        setIsBulkDeleteOpen(false);
+        return;
+      }
+
+      if (result.succeeded > 0) {
+        toast.warning(`Deleted ${result.succeeded}; ${result.failed} failed. ${result.error || ""}`);
+        clearProjectSelection();
+        setIsBulkDeleteOpen(false);
+        return;
+      }
+
+      toast.error(result.error || "Failed to delete projects");
+    } finally {
+      setIsBulkDeletingProjects(false);
+    }
+  };
+
   if (error) {
     return <div className="flex h-64 items-center justify-center rounded-xl border text-destructive">{error}</div>;
   }
@@ -398,12 +561,25 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                         </Button>
                       </div>
                     </div>
+                    {canManageProjects && selectedBulkProjects.length > 0 && (
+                      <WorkspaceBulkActionBar
+                        selectedCount={selectedBulkProjects.length}
+                        visibleCount={visibleProjectIds.length}
+                        allVisibleSelected={allVisibleProjectsSelected}
+                        disabled={bulkActionInProgress}
+                        onSelectVisible={() => setVisibleProjectSelection(!allVisibleProjectsSelected)}
+                        onClear={clearProjectSelection}
+                        onMove={() => setIsBulkMoveOpen(true)}
+                        onDelete={() => setIsBulkDeleteOpen(true)}
+                      />
+                    )}
                     {viewMode === "gallery" ? (
                       <WorkspaceGalleryView
                         searchQuery={searchQuery}
                         isSearching={isSearching}
                         searchResults={listProjects}
                         selectedProjectId={selectedProjectId}
+                        selectedProjectIds={selectedProjectIds}
                         currentFolderId={currentFolderId}
                         visibleFolders={visibleFolders}
                         visibleProjects={listProjects}
@@ -413,6 +589,8 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                         onOpenFolder={(folderId) => setFolderInUrl(folderId)}
                         onRenameFolder={setFolderToRename}
                         onDeleteFolder={setFolderToDelete}
+                        onToggleProjectSelection={toggleProjectSelection}
+                        onSwitchProjectBranch={setProjectToSwitchBranch}
                         onMoveProject={setProjectToMove}
                         onDeleteProject={setProjectToDelete}
                         canManageProjects={canManageProjects}
@@ -421,6 +599,9 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                       <WorkspaceListView
                         isSearching={isSearching}
                         selectedProjectId={selectedProjectId}
+                        selectedProjectIds={selectedProjectIds}
+                        allVisibleProjectsSelected={allVisibleProjectsSelected}
+                        someVisibleProjectsSelected={someVisibleProjectsSelected}
                         currentFolderId={currentFolderId}
                         breadcrumbs={breadcrumbs}
                         listFolders={listFolders}
@@ -431,6 +612,9 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                         onOpenFolder={(folderId) => setFolderInUrl(folderId)}
                         onRenameFolder={setFolderToRename}
                         onDeleteFolder={setFolderToDelete}
+                        onToggleProjectSelection={toggleProjectSelection}
+                        onSetVisibleProjectSelection={setVisibleProjectSelection}
+                        onSwitchProjectBranch={setProjectToSwitchBranch}
                         onMoveProject={setProjectToMove}
                         onDeleteProject={setProjectToDelete}
                         canManageProjects={canManageProjects}
@@ -481,6 +665,31 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
           />
         </Suspense>
       )}
+      {isBulkMoveOpen && (
+        <Suspense fallback={null}>
+          <BulkMoveProjectsDialog
+            projects={selectedBulkProjects}
+            open={isBulkMoveOpen}
+            folders={folders}
+            isMoving={isBulkMovingProjects}
+            onClose={() => setIsBulkMoveOpen(false)}
+            onConfirm={handleBulkMoveProjects}
+            getProjectDisplayName={getProjectDisplayName}
+          />
+        </Suspense>
+      )}
+      {isBulkDeleteOpen && (
+        <Suspense fallback={null}>
+          <BulkDeleteProjectsDialog
+            projects={selectedBulkProjects}
+            open={isBulkDeleteOpen}
+            isDeleting={isBulkDeletingProjects}
+            onClose={() => setIsBulkDeleteOpen(false)}
+            onConfirm={handleBulkDeleteProjects}
+            getProjectDisplayName={getProjectDisplayName}
+          />
+        </Suspense>
+      )}
       {folderToRename && (
         <Suspense fallback={null}>
           <RenameFolderDialog
@@ -509,6 +718,17 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
             isMoving={isMovingProject}
             onClose={() => setProjectToMove(null)}
             onConfirm={handleMoveProject}
+            getProjectDisplayName={getProjectDisplayName}
+          />
+        </Suspense>
+      )}
+      {projectToSwitchBranch && (
+        <Suspense fallback={null}>
+          <SwitchProjectBranchDialog
+            project={projectToSwitchBranch}
+            open={!!projectToSwitchBranch}
+            onClose={() => setProjectToSwitchBranch(null)}
+            onChanged={refresh}
             getProjectDisplayName={getProjectDisplayName}
           />
         </Suspense>

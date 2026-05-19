@@ -2,12 +2,16 @@ import { Folder, GitBranch } from "lucide-react";
 
 import { SearchProject } from "@/hooks/use-workspace-search";
 import { FolderTreeItem, Project } from "@/types/project";
+import { Checkbox } from "@/components/ui/checkbox";
 
 import { FolderActionMenu, ProjectActionMenu } from "./workspace-action-menus";
 
 interface WorkspaceListViewProps {
   isSearching: boolean;
   selectedProjectId: string | null;
+  selectedProjectIds: Set<string>;
+  allVisibleProjectsSelected: boolean;
+  someVisibleProjectsSelected: boolean;
   currentFolderId: string | null;
   breadcrumbs: FolderTreeItem[];
   listFolders: FolderTreeItem[];
@@ -18,6 +22,9 @@ interface WorkspaceListViewProps {
   onOpenFolder: (folderId: string) => void;
   onRenameFolder: (folder: FolderTreeItem) => void;
   onDeleteFolder: (folder: FolderTreeItem) => void;
+  onToggleProjectSelection: (projectId: string, selected: boolean) => void;
+  onSetVisibleProjectSelection: (selected: boolean) => void;
+  onSwitchProjectBranch: (project: Project) => void;
   onMoveProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
   canManageProjects: boolean;
@@ -55,6 +62,9 @@ function resolveProjectBranch(project: Project): string {
 export function WorkspaceListView({
   isSearching,
   selectedProjectId,
+  selectedProjectIds,
+  allVisibleProjectsSelected,
+  someVisibleProjectsSelected,
   currentFolderId,
   breadcrumbs,
   listFolders,
@@ -65,13 +75,30 @@ export function WorkspaceListView({
   onOpenFolder,
   onRenameFolder,
   onDeleteFolder,
+  onToggleProjectSelection,
+  onSetVisibleProjectSelection,
+  onSwitchProjectBranch,
   onMoveProject,
   onDeleteProject,
   canManageProjects,
 }: WorkspaceListViewProps) {
+  const gridColumns = canManageProjects
+    ? "grid-cols-[2rem_minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+    : "grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]";
+
   return (
     <div className="overflow-hidden rounded-xl border">
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto] border-b bg-muted/30 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className={`grid ${gridColumns} border-b bg-muted/30 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground`}>
+        {canManageProjects && (
+          <div>
+            <Checkbox
+              checked={allVisibleProjectsSelected ? true : someVisibleProjectsSelected ? "indeterminate" : false}
+              disabled={listProjects.length === 0}
+              onCheckedChange={(checked) => onSetVisibleProjectSelection(checked === true)}
+              aria-label="Select visible projects"
+            />
+          </div>
+        )}
         <div>Name</div>
         <div>Description</div>
         <div>Location</div>
@@ -87,8 +114,9 @@ export function WorkspaceListView({
           {listFolders.map((folder) => (
             <div
               key={folder.id}
-              className="grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center border-b px-4 py-2"
+              className={`grid ${gridColumns} items-center border-b px-4 py-2`}
             >
+              {canManageProjects && <div />}
               <button
                 type="button"
                 className="flex min-w-0 items-center gap-2 text-left text-sm font-medium hover:text-primary"
@@ -115,10 +143,22 @@ export function WorkspaceListView({
           {listProjects.map((project) => (
             <div
               key={project.id}
-              className={`grid grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center border-b px-4 py-2 transition-colors ${selectedProjectId === project.id ? "bg-primary/5" : "hover:bg-muted/30"}`}
+              className={`grid ${gridColumns} items-center border-b px-4 py-2 transition-colors ${selectedProjectIds.has(project.id) ? "bg-primary/10" : selectedProjectId === project.id ? "bg-primary/5" : "hover:bg-muted/30"}`}
               onClick={() => onSelectProject(project)}
               onDoubleClick={() => onOpenProject(project)}
             >
+              {canManageProjects && (
+                <div
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                >
+                  <Checkbox
+                    checked={selectedProjectIds.has(project.id)}
+                    onCheckedChange={(checked) => onToggleProjectSelection(project.id, checked === true)}
+                    aria-label={`Select ${getProjectDisplayName(project)}`}
+                  />
+                </div>
+              )}
               <button
                 type="button"
                 className="truncate text-left text-sm font-medium hover:text-primary"
@@ -144,6 +184,7 @@ export function WorkspaceListView({
                 <ProjectActionMenu
                   project={project}
                   projectName={getProjectDisplayName(project)}
+                  onSwitchBranch={onSwitchProjectBranch}
                   onMove={onMoveProject}
                   onDelete={onDeleteProject}
                   canManage={canManageProjects}

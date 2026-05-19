@@ -1,4 +1,4 @@
-import { Folder, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Folder, GitBranch, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 
 import { FolderTreeItem, Project } from "@/types/project";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ interface FolderActionMenuProps {
 interface ProjectActionMenuProps {
   project: Project;
   projectName: string;
+  onSwitchBranch: (project: Project) => void;
   onMove: (project: Project) => void;
   onDelete: (project: Project) => void;
   canManage: boolean;
@@ -72,7 +73,14 @@ export function FolderActionMenu({ folder, onRename, onDelete, canManage }: Fold
   );
 }
 
-export function ProjectActionMenu({ project, projectName, onMove, onDelete, canManage }: ProjectActionMenuProps) {
+export function ProjectActionMenu({
+  project,
+  projectName,
+  onSwitchBranch,
+  onMove,
+  onDelete,
+  canManage,
+}: ProjectActionMenuProps) {
   if (!canManage) {
     return null;
   }
@@ -93,6 +101,15 @@ export function ProjectActionMenu({ project, projectName, onMove, onDelete, canM
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52" onClick={(event) => event.stopPropagation()}>
         <DropdownMenuLabel>Project</DropdownMenuLabel>
+        <DropdownMenuItem
+          onClick={(event) => {
+            event.stopPropagation();
+            onSwitchBranch(project);
+          }}
+        >
+          <GitBranch className="h-4 w-4" />
+          Switch Branch
+        </DropdownMenuItem>
         <DropdownMenuItem
           onClick={(event) => {
             event.stopPropagation();

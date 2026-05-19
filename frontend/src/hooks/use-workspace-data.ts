@@ -8,6 +8,11 @@ export interface WorkspaceActionResult {
   error?: string;
 }
 
+export interface WorkspaceBulkActionResult extends WorkspaceActionResult {
+  succeeded: number;
+  failed: number;
+}
+
 interface WorkspaceDataState {
   projects: Project[];
   folders: FolderTreeItem[];
@@ -19,7 +24,9 @@ interface WorkspaceDataState {
   renameFolder: (folderId: string, name: string) => Promise<WorkspaceActionResult>;
   deleteFolder: (folderId: string) => Promise<WorkspaceActionResult>;
   moveProject: (projectId: string, folderId: string | null) => Promise<WorkspaceActionResult>;
+  bulkMoveProjects: (projectIds: string[], folderId: string | null) => Promise<WorkspaceBulkActionResult>;
   deleteProject: (projectId: string) => Promise<WorkspaceActionResult>;
+  bulkDeleteProjects: (projectIds: string[]) => Promise<WorkspaceBulkActionResult>;
 }
 
 interface WorkspaceBootstrapResponse {
@@ -179,6 +186,84 @@ export function useWorkspaceData(): WorkspaceDataState {
     [runMutation]
   );
 
+  const runBulkMutations = useCallback(
+    async (
+      projectIds: string[],
+      buildRequest: (projectId: string) => { input: RequestInfo | URL; init: RequestInit },
+      fallbackError: string
+    ): Promise<WorkspaceBulkActionResult> => {
+      let succeeded = 0;
+      const failures: string[] = [];
+
+      for (const projectId of projectIds) {
+        try {
+          const request = buildRequest(projectId);
+          const response = await fetchApi(request.input, request.init);
+          if (!response.ok) {
+            failures.push(await readApiError(response, fallbackError));
+            continue;
+          }
+
+          succeeded += 1;
+        } catch {
+          failures.push(fallbackError);
+        }
+      }
+
+      await refresh();
+
+      if (failures.length > 0) {
+        const firstFailure = failures[0] || fallbackError;
+        return {
+          ok: false,
+          succeeded,
+          failed: failures.length,
+          error:
+            failures.length === 1
+              ? firstFailure
+              : `${failures.length} projects failed. First error: ${firstFailure}`,
+        };
+      }
+
+      return { ok: true, succeeded, failed: 0 };
+    },
+    [refresh]
+  );
+
+  const bulkMoveProjects = useCallback(
+    async (projectIds: string[], folderId: string | null): Promise<WorkspaceBulkActionResult> => {
+      return runBulkMutations(
+        projectIds,
+        (projectId) => ({
+          input: `/api/folders/projects/${projectId}/move`,
+          init: {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ folder_id: folderId }),
+          },
+        }),
+        "Failed to move project"
+      );
+    },
+    [runBulkMutations]
+  );
+
+  const bulkDeleteProjects = useCallback(
+    async (projectIds: string[]): Promise<WorkspaceBulkActionResult> => {
+      return runBulkMutations(
+        projectIds,
+        (projectId) => ({
+          input: `/api/projects/${projectId}`,
+          init: {
+            method: "DELETE",
+          },
+        }),
+        "Failed to delete project"
+      );
+    },
+    [runBulkMutations]
+  );
+
   return {
     projects,
     folders,
@@ -190,6 +275,8 @@ export function useWorkspaceData(): WorkspaceDataState {
     renameFolder,
     deleteFolder,
     moveProject,
+    bulkMoveProjects,
     deleteProject,
+    bulkDeleteProjects,
   };
 }

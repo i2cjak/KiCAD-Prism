@@ -2,6 +2,7 @@ import { Project } from "@/types/project";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CalendarDays, Box, GitBranch, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import React from "react";
@@ -16,6 +17,9 @@ interface ProjectCardProps {
     showDelete?: boolean;
     searchQuery?: string;
     actions?: React.ReactNode;
+    selectionEnabled?: boolean;
+    selectionSelected?: boolean;
+    onSelectionChange?: (selected: boolean) => void;
 }
 
 // Highlight matched text in search results
@@ -49,6 +53,9 @@ export function ProjectCard({
     showDelete,
     searchQuery = "",
     actions,
+    selectionEnabled,
+    selectionSelected,
+    onSelectionChange,
 }: ProjectCardProps) {
     const navigate = useNavigate();
 
@@ -75,6 +82,19 @@ export function ProjectCard({
     const branchMeta = branchLabel
         ? `${branchLabel}${branchCount > 1 ? ` · ${branchCount} branches` : branchCount === 1 ? " · only branch" : ""}${project.is_dirty ? " · dirty" : ""}`
         : null;
+    const selectionControl = selectionEnabled && onSelectionChange ? (
+        <div
+            className="absolute left-2 top-2 z-10 rounded-md bg-background/90 p-1 shadow-sm backdrop-blur-sm"
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+        >
+            <Checkbox
+                checked={Boolean(selectionSelected)}
+                onCheckedChange={(checked) => onSelectionChange(checked === true)}
+                aria-label={`Select ${displayName}`}
+            />
+        </div>
+    ) : null;
 
     if (compact) {
         return (
@@ -83,7 +103,8 @@ export function ProjectCard({
                 onClick={handleClick}
                 onDoubleClick={onDoubleClick}
             >
-                <div className="flex items-center gap-3 p-3">
+                <div className="relative flex items-center gap-3 p-3">
+                    {selectionControl}
                     <div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center shrink-0 overflow-hidden">
                         {thumbnailUrl ? (
                             <img src={thumbnailUrl} alt={displayName} className="w-full h-full object-cover" />
@@ -106,11 +127,12 @@ export function ProjectCard({
 
     return (
         <Card
-            className={`overflow-hidden transition-all cursor-pointer group bg-card border shadow-sm ${selected ? "border-primary shadow-md" : "hover:border-primary/50 hover:shadow-md"}`}
+            className={`overflow-hidden transition-all cursor-pointer group bg-card border shadow-sm ${selectionSelected ? "ring-2 ring-primary/60" : ""} ${selected ? "border-primary shadow-md" : "hover:border-primary/50 hover:shadow-md"}`}
             onClick={handleClick}
             onDoubleClick={onDoubleClick}
         >
             <div className="aspect-video w-full overflow-hidden bg-muted relative border-b">
+                {selectionControl}
                 {thumbnailUrl ? (
                     <img
                         src={thumbnailUrl}

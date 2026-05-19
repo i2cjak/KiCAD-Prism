@@ -17,6 +17,64 @@ export interface Project {
     is_dirty?: boolean;
 }
 
+export interface ProjectBranch {
+    name: string;
+    current: boolean;
+    local: boolean;
+    remote: boolean;
+    remote_name?: string | null;
+    tracking?: string | null;
+    commit: string;
+    full_commit: string;
+    remote_commit?: string | null;
+}
+
+export interface ProjectBranchesResponse {
+    current_branch?: string | null;
+    current_commit: string;
+    current_full_commit: string;
+    is_detached: boolean;
+    is_dirty: boolean;
+    fetch_error?: string | null;
+    branches: ProjectBranch[];
+}
+
+export interface RepositoryDiscoveredProject {
+    name: string;
+    relative_path: string;
+    has_schematic: boolean;
+    has_pcb: boolean;
+    registered: boolean;
+    project_id?: string | null;
+    display_name?: string | null;
+    description?: string | null;
+}
+
+export interface RepositoryDiscoveryResponse {
+    repo_id: string;
+    repo_name: string;
+    current_branch?: string | null;
+    current_commit: string;
+    current_full_commit: string;
+    current_project_path: string;
+    current_project_available: boolean;
+    existing_projects: RepositoryDiscoveredProject[];
+    new_projects: RepositoryDiscoveredProject[];
+    missing_projects: RepositoryDiscoveredProject[];
+}
+
+export interface CheckoutBranchResponse extends ProjectBranchesResponse {
+    previous_branch?: string | null;
+    switched: boolean;
+    message: string;
+    discovery?: RepositoryDiscoveryResponse | null;
+    discovery_error?: string | null;
+}
+
+export interface RegisterDiscoveredProjectsResponse extends RepositoryDiscoveryResponse {
+    registered_project_ids: string[];
+}
+
 export interface Folder {
     id: string;
     name: string;
