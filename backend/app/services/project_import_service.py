@@ -341,6 +341,28 @@ def _empty_cached_paths() -> dict:
     }
 
 
+def _ensure_repository_workspace_folder(
+    repo_id: str,
+    repo_name: str,
+    project_rows: Optional[List[dict]] = None,
+) -> str:
+    """
+    Ensure a workspace folder exists for a multi-project repository.
+
+    Type-2 imports represent one Git repository with multiple KiCad project
+    entries. Keeping those entries in a repo-named folder preserves the repo
+    boundary in the workspace and gives later branch-discovered projects a
+    consistent destination.
+    """
+    folder = workspace.get_or_create_folder(repo_name or "Repository")
+    folder_id = folder["id"]
+    rows = project_rows if project_rows is not None else workspace.get_projects_by_repo(repo_id)
+    for project_row in rows:
+        if project_row.get("folder_id") != folder_id:
+            workspace.move_project_to_folder(project_row["id"], folder_id)
+    return folder_id
+
+
 def _serialize_discovered_project(
     project: DiscoveredProject,
     registered_row: Optional[dict] = None,
@@ -464,13 +486,15 @@ def register_discovered_projects(project_id: str, relative_paths: List[str]) -> 
         discovered.relative_path: discovered
         for discovered in discover_projects_from_repo(repo)
     }
+    registered_rows = workspace.get_projects_by_repo(repo_id)
     registered_by_path = {
         (registered.get("relative_path") or "."): registered
-        for registered in workspace.get_projects_by_repo(repo_id)
+        for registered in registered_rows
     }
 
     registered_project_ids = []
     should_mark_repo_multi = False
+    folder_id = _ensure_repository_workspace_folder(repo_id, repo_name, registered_rows)
     for relative_path in normalized_paths:
         discovered = discovered_by_path.get(relative_path)
         if not discovered:
@@ -487,6 +511,7 @@ def register_discovered_projects(project_id: str, relative_paths: List[str]) -> 
             repo_id=repo_id,
             name=discovered.name,
             relative_path=relative_path,
+            folder_id=folder_id,
             description=(
                 f"Project {repo_name}"
                 if relative_path == "."
@@ -626,6 +651,9 @@ def _run_import_job(job_id: str, repo_url: str, import_type: str,
                 job['status'] = 'failed'
                 job['error'] = "No projects selected for Type-2 import"
                 return
+
+            repo_folder_id = _ensure_repository_workspace_folder(repo_id, repo_name, [])
+            job['logs'].append(f"Using workspace folder: {repo_name}")
             
             for rel_path in selected_paths:
                 full_project_path = target_path / rel_path
@@ -636,6 +664,7 @@ def _run_import_job(job_id: str, repo_url: str, import_type: str,
                     repo_id=repo_id,
                     name=board_name,
                     relative_path=rel_path,
+                    folder_id=repo_folder_id,
                     description=f"{repo_name} / {board_name}",
                     **cached,
                 )

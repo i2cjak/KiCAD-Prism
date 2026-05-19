@@ -20,6 +20,7 @@ class FakeWorkspace:
         self.repo_name = "Hardware"
         self.repo_path = str(repo_path)
         self.repo_import_type = "single"
+        self.folders: dict[str, dict[str, Any]] = {}
         self.projects: dict[str, dict[str, Any]] = {
             "prj_root": self._row("prj_root", "Root", "."),
         }
@@ -37,6 +38,7 @@ class FakeWorkspace:
             "parent_repo_path": self.repo_path,
             "parent_repo": self.repo_name,
             "import_type": self.repo_import_type,
+            "folder_id": None,
             "schematic_rel": None,
             "pcb_rel": None,
         }
@@ -53,7 +55,23 @@ class FakeWorkspace:
         project_id = f"prj_{len(self.projects) + 1}"
         self.projects[project_id] = self._row(project_id, kwargs["name"], kwargs["relative_path"])
         self.projects[project_id]["description"] = kwargs.get("description", "")
+        self.projects[project_id]["folder_id"] = kwargs.get("folder_id")
         return project_id
+
+    def get_or_create_folder(self, name: str, parent_id: str | None = None, **_kwargs: Any) -> dict[str, Any]:
+        for folder in self.folders.values():
+            if folder["name"].lower() == name.lower() and folder["parent_id"] == parent_id:
+                return {**folder, "created": False}
+        folder_id = f"fld_{len(self.folders) + 1}"
+        folder = {"id": folder_id, "name": name, "parent_id": parent_id}
+        self.folders[folder_id] = folder
+        return {**folder, "created": True}
+
+    def move_project_to_folder(self, project_id: str, folder_id: str | None) -> bool:
+        if project_id not in self.projects:
+            return False
+        self.projects[project_id]["folder_id"] = folder_id
+        return True
 
     def update_repository_import_type(self, repo_id: str, import_type: str) -> bool:
         if repo_id != self.repo_id:
@@ -122,6 +140,8 @@ class ProjectBranchInventoryTests(unittest.TestCase):
                 self.assertEqual(len(result["registered_project_ids"]), 1)
                 self.assertEqual(result["new_projects"], [])
                 self.assertEqual(fake_workspace.repo_import_type, "multi")
+                self.assertEqual(fake_workspace.projects["prj_root"]["folder_id"], "fld_1")
+                self.assertEqual(fake_workspace.projects[result["registered_project_ids"][0]]["folder_id"], "fld_1")
         finally:
             project_import_service.workspace = previous_workspace  # type: ignore[assignment]
             project_import_service._resolve_cached_paths = previous_resolver  # type: ignore[attr-defined]  # noqa: SLF001

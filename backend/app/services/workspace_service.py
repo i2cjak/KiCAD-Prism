@@ -456,6 +456,51 @@ class WorkspaceService:
         return {"id": folder_id, "name": name, "parent_id": parent_id, "visibility_mode": visibility_mode,
                 "allowed_roles": allowed_roles or [], "created_at": now, "updated_at": now}
 
+    def get_or_create_folder(self, name: str, parent_id: Optional[str] = None,
+                             visibility_mode: Optional[str] = None, allowed_roles: Optional[List[str]] = None) -> Dict[str, Any]:
+        name = name.strip()
+        if not name:
+            raise ValueError("Folder name cannot be empty")
+        if visibility_mode and visibility_mode not in (None, "roles"):
+            visibility_mode = None
+        roles_json = json.dumps(allowed_roles or [])
+        now = _utc_now_iso()
+
+        with self._connect() as conn:
+            if parent_id is not None:
+                parent = conn.execute("SELECT id FROM ws_folders WHERE id=?", (parent_id,)).fetchone()
+                if not parent:
+                    raise ValueError("Parent folder not found")
+
+            row = conn.execute(
+                "SELECT * FROM ws_folders WHERE parent_id IS ? AND lower(name)=lower(?) ORDER BY created_at LIMIT 1",
+                (parent_id, name),
+            ).fetchone()
+            if row:
+                folder = self._row_to_dict(row)
+                folder["allowed_roles"] = json.loads(folder.get("allowed_roles") or "[]")
+                folder["created"] = False
+                return folder
+
+            folder_id = _new_id("fld_")
+            conn.execute(
+                """INSERT INTO ws_folders (id,name,parent_id,visibility_mode,allowed_roles,created_at,updated_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (folder_id, name, parent_id, visibility_mode, roles_json, now, now),
+            )
+            conn.commit()
+
+        return {
+            "id": folder_id,
+            "name": name,
+            "parent_id": parent_id,
+            "visibility_mode": visibility_mode,
+            "allowed_roles": allowed_roles or [],
+            "created_at": now,
+            "updated_at": now,
+            "created": True,
+        }
+
     def get_folder(self, folder_id: str) -> Optional[Dict[str, Any]]:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM ws_folders WHERE id=?", (folder_id,)).fetchone()
