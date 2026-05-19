@@ -84,7 +84,7 @@ export function ProjectCard({
         : null;
     const selectionControl = selectionEnabled && onSelectionChange ? (
         <div
-            className="flex h-7 w-7 shrink-0 items-center justify-center border bg-background/90 shadow-sm backdrop-blur-sm"
+            className="pointer-events-auto flex h-7 w-7 shrink-0 items-center justify-center border bg-background/90 shadow-sm backdrop-blur-sm"
             onClick={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
         >
