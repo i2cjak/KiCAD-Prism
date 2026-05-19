@@ -47,6 +47,7 @@ def _row_to_project(row: dict) -> project_service.Project:
         current_commit=row.get("current_commit"),
         branch_count=row.get("branch_count") or 0,
         is_dirty=bool(row.get("is_dirty")),
+        available_on_current_branch=bool(row.get("available_on_current_branch", True)),
     )
 
 

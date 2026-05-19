@@ -71,6 +71,10 @@ function getProjectBranchLabel(project: Project): string | null {
   return project.current_branch || (project.current_commit ? `detached ${project.current_commit}` : null);
 }
 
+function isProjectAvailableOnCurrentBranch(project: Project): boolean {
+  return project.available_on_current_branch !== false;
+}
+
 export function Workspace({ searchQuery, user }: WorkspaceProps) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -163,11 +167,16 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [folders, currentFolderId]);
 
+  const availableProjects = useMemo(
+    () => projects.filter(isProjectAvailableOnCurrentBranch),
+    [projects]
+  );
+
   const visibleProjects = useMemo(() => {
-    return projects
+    return availableProjects
       .filter((project) => (project.folder_id ?? null) === currentFolderId)
       .sort((a, b) => (a.display_name || a.name).localeCompare(b.display_name || b.name));
-  }, [projects, currentFolderId]);
+  }, [availableProjects, currentFolderId]);
 
   const folderDescendantIds = useMemo(() => {
     const childrenByParent = new Map<string | null, string[]>();
@@ -252,11 +261,12 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
 
       const representativeProject =
         repoProjects.find((project) => project.current_branch || project.current_commit) ?? repoProjects[0];
+      const availableProjectCount = repoProjects.filter(isProjectAvailableOnCurrentBranch).length;
       targets.set(folder.id, {
         folder,
         project: representativeProject,
         repoName: getProjectRepoName(representativeProject, folder.name),
-        projectCount: repoProjects.length,
+        projectCount: availableProjectCount,
         branchLabel: getProjectBranchLabel(representativeProject),
         branchCount: representativeProject.branch_count ?? 0,
         isDirty: repoProjects.some((project) => Boolean(project.is_dirty)),
@@ -266,7 +276,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
     return targets;
   }, [folders, folderDescendantIds, projects]);
 
-  const { isSearching, searchResults } = useWorkspaceSearch(projects, folderById, searchQuery);
+  const { isSearching, searchResults } = useWorkspaceSearch(availableProjects, folderById, searchQuery);
   const currentFolderBranchTarget =
     !isSearching && currentFolderId ? folderBranchTargets.get(currentFolderId) ?? null : null;
 
@@ -299,8 +309,8 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
       : `${pageStart + 1}-${Math.min(pageStart + WORKSPACE_PAGE_SIZE, allListProjects.length)} / ${allListProjects.length}`;
   const visibleProjectIds = useMemo(() => listProjects.map((project) => project.id), [listProjects]);
   const selectedBulkProjects = useMemo(
-    () => projects.filter((project) => selectedProjectIds.has(project.id)),
-    [projects, selectedProjectIds]
+    () => availableProjects.filter((project) => selectedProjectIds.has(project.id)),
+    [availableProjects, selectedProjectIds]
   );
   const allVisibleProjectsSelected =
     visibleProjectIds.length > 0 && visibleProjectIds.every((projectId) => selectedProjectIds.has(projectId));
@@ -373,14 +383,14 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
   );
 
   useEffect(() => {
-    if (selectedProjectId && !projects.some((project) => project.id === selectedProjectId)) {
+    if (selectedProjectId && !availableProjects.some((project) => project.id === selectedProjectId)) {
       setSelectedProjectId(null);
     }
-  }, [projects, selectedProjectId]);
+  }, [availableProjects, selectedProjectId]);
 
   useEffect(() => {
     setSelectedProjectIds((previous) => {
-      const projectIds = new Set(projects.map((project) => project.id));
+      const projectIds = new Set(availableProjects.map((project) => project.id));
       let changed = false;
       const next = new Set<string>();
 
@@ -394,7 +404,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
 
       return changed ? next : previous;
     });
-  }, [projects]);
+  }, [availableProjects]);
 
   useEffect(() => {
     if (section !== "apps") {

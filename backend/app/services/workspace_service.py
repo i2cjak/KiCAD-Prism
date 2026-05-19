@@ -315,7 +315,17 @@ class WorkspaceService:
         d["parent_repo_path"] = abs_clone
         d["has_3d_model"] = bool(d.get("has_3d_model"))
         d["has_ibom"] = bool(d.get("has_ibom"))
+        d["available_on_current_branch"] = self._project_path_available_on_current_branch(d["path"])
         return d
+
+    def _project_path_available_on_current_branch(self, project_path: str) -> bool:
+        if not project_path or not os.path.isdir(project_path):
+            return False
+
+        try:
+            return any(file_name.endswith(".kicad_pro") for file_name in os.listdir(project_path))
+        except OSError:
+            return False
 
     def _repository_runtime_metadata(self, repo_path: str) -> Dict[str, Any]:
         metadata = {

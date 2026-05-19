@@ -80,6 +80,40 @@ class WorkspaceRepositoryCleanupTests(unittest.TestCase):
                 else:
                     os.environ["KICAD_PROJECTS_ROOT"] = previous_root
 
+    def test_projects_report_current_branch_availability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            previous_root = os.environ.get("KICAD_PROJECTS_ROOT")
+            os.environ["KICAD_PROJECTS_ROOT"] = str(root)
+            try:
+                clone_path = root / "Repo"
+                clone_path.mkdir()
+                available_board = clone_path / "BoardA"
+                available_board.mkdir()
+                (available_board / "BoardA.kicad_pro").write_text("", encoding="utf-8")
+                missing_board = clone_path / "BoardB"
+
+                service = self._create_service(root)
+                repo_id = service.register_repository(
+                    name="Repo",
+                    url="https://example.com/repo.git",
+                    clone_path_abs=str(clone_path),
+                    import_type="multi",
+                )
+                service.register_project(repo_id=repo_id, name="BoardA", relative_path="BoardA")
+                service.register_project(repo_id=repo_id, name="BoardB", relative_path="BoardB")
+
+                projects = {project["name"]: project for project in service.get_all_projects()}
+
+                self.assertTrue(projects["BoardA"]["available_on_current_branch"])
+                self.assertFalse(projects["BoardB"]["available_on_current_branch"])
+                self.assertFalse(missing_board.exists())
+            finally:
+                if previous_root is None:
+                    os.environ.pop("KICAD_PROJECTS_ROOT", None)
+                else:
+                    os.environ["KICAD_PROJECTS_ROOT"] = previous_root
+
 
 if __name__ == "__main__":
     unittest.main()

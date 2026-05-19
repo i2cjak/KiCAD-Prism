@@ -15,6 +15,7 @@ export interface Project {
     current_commit?: string | null;
     branch_count?: number;
     is_dirty?: boolean;
+    available_on_current_branch?: boolean;
 }
 
 export interface ProjectBranch {

@@ -36,7 +36,8 @@ export function WorkspaceFolderBranchControl({
           )}
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          {target.projectCount} project{target.projectCount === 1 ? "" : "s"} in this folder share this repository.
+          {target.projectCount} current-branch project{target.projectCount === 1 ? "" : "s"} in this folder share this
+          repository.
         </p>
       </div>
 

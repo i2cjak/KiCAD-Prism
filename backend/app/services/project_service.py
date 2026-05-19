@@ -34,6 +34,7 @@ class Project(BaseModel):
     current_commit: Optional[str] = None
     branch_count: int = 0
     is_dirty: bool = False
+    available_on_current_branch: bool = True
 
 
 class RegisteredProjectRecord(BaseModel):
